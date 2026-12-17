@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import {
   FAKE_PORT_SYMBOL,
   type Clock,
@@ -119,7 +120,7 @@ export class FakeWorktree implements WorktreePort {
   readonly removed: string[] = [];
   private readonly baseDir: string;
 
-  constructor(baseDir = "/tmp/vegapunk-fake-wt") {
+  constructor(baseDir = `${tmpdir()}/vegapunk-fake-wt`) {
     this.baseDir = baseDir;
   }
 

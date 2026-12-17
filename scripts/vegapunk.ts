@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parsePolicy, type PortBundle } from "@vegapunk/contract";
+import { parsePolicy } from "@vegapunk/contract";
 import {
   VegapunkDaemon,
   runWithWatchdog,
@@ -100,15 +100,8 @@ async function main(): Promise<void> {
 
   if (cmd === "shift") {
     // Real shift requires @vegapunk/gates real adapters wired via a runner script
-    const emptyPorts = {} as PortBundle;
-    new VegapunkDaemon({
-      shiftId: getArg(args, "--shift-id") ?? `shift-${Date.now()}`,
-      shiftDir: resolve(process.cwd(), getArg(args, "--out") ?? "runs/live"),
-      stateDir: resolve(process.cwd(), ".vegapunk"),
-      policy: loadPolicyFile(process.cwd()),
-      ports: emptyPorts,
-      synthetic: false,
-    });
+    console.error("The 'shift' command requires real gate adapters. Use 'shift --fake' for testing.");
+    process.exitCode = 2;
     return;
   }
 
