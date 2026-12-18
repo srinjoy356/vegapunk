@@ -141,13 +141,19 @@ export async function runWithWatchdog(
 
   try {
     while (!stopping) {
+      const baseEnv: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
+      if (restarts >= 1) {
+        baseEnv.VEGAPUNK_WATCHDOG_RESTART = "1";
+        delete baseEnv.VEGAPUNK_CRASH_AT;
+        delete baseEnv.VEGAPUNK_CRASH_ISSUE;
+      }
       const outcome = await new Promise<{
         code: number | null;
         signal: NodeJS.Signals | null;
       }>((resolve) => {
         const child = spawn(command, options.args, {
           cwd: options.cwd,
-          env: options.env ?? process.env,
+          env: baseEnv,
           stdio: "inherit",
         });
         child.once("exit", (code, signal) => resolve({ code, signal }));

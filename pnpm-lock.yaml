@@ -172,6 +172,9 @@ importers:
       '@vegapunk/core':
         specifier: workspace:*
         version: link:packages/core
+      '@vegapunk/gates':
+        specifier: workspace:*
+        version: link:packages/gates
       '@vegapunk/ledger':
         specifier: workspace:*
         version: link:packages/ledger

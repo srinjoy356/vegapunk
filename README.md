@@ -51,7 +51,21 @@ Runs the real Omega workflow engine and ledger writer against in-memory fakes (a
 pnpm vegapunk shift --fake --clean
 ```
 
-This writes `runs/fake-s01/ledger.jsonl` and `runs/fake-s01/night-shift.log`.
+This writes `runs/fake-s01/ledger.jsonl`, `runs/fake-s01/night-shift.log`, and the Morning Report artifacts (`report.md`, `report.html`, `discord.txt`).
+
+Additional Day-2 operator & watchdog commands:
+
+```bash
+# Inspect live target backlog, debt minutes, and main branch health via @vegapunk/gates
+pnpm vegapunk status --limit 5
+
+# Run shift --fake under the auto-restart watchdog (Gate G1 crash recovery preserves state across restarts)
+VEGAPUNK_CRASH_AT=commit_push:before VEGAPUNK_CRASH_ISSUE=VP-101 pnpm vegapunk watchdog shift --fake --clean
+
+# Regenerate morning report or trigger York emergency stop on an active shift
+pnpm vegapunk report --shift-id fake-s01
+pnpm vegapunk kill-switch --shift-id fake-s01 --reason "Manual stop"
+```
 
 ### Pull-the-Plug Chaos Test
 
