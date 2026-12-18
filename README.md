@@ -66,6 +66,7 @@ pnpm vitest run packages/core/src/kill-resume.test.ts
 - **Crash granularity is per-superstep**: Finished steps before a crash never re-execute; the single in-flight step at the instant of a `SIGKILL` re-runs once on resume (all steps are idempotent and checked against real SCM state first, and retries are logged as `step_retried_after_crash`).
 - **Verification is evidence, not mathematical proof**: Passing local tests and SonarQube gates provides auditable evidence (`GateResult` records), while `VULNERABILITY` and `SECURITY_HOTSPOT` issues always route to `NEEDS_HUMAN`.
 - **Deterministic control**: Issue state transitions, `decide()`, and `YorkGovernor` budget/kill-switch stops are pure TypeScript code—no LLM holds merge, push, or PR tools.
+- **Test coverage scope**: Pure domain, state-reducer (`apps/city/src/state/**`), and report (`packages/report/src/**`) logic is unit-tested in Node; browser-only PixiJS/WebGL canvas and DOM glue (`apps/city/src/render/**`, `apps/city/src/main.ts`, `apps/city/src/index.ts`) is excluded from headless Node v8/Sonar coverage metrics.
 
 ## AI Coding Tools Used
 
