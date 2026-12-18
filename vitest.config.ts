@@ -14,7 +14,6 @@ export default defineConfig({
         "**/*.test.ts",
         "**/*.spec.ts",
         "**/dist/**",
-        "packages/gates/**",
         "apps/city/src/main.ts",
         "apps/city/src/index.ts",
         "apps/city/src/render/**"

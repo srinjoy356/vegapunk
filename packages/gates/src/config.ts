@@ -92,8 +92,9 @@ export function loadSonarConfigFromEnv(
     );
   }
 
-  const projectKey =
-    readTrimmed(env, "TARGET_SONAR_KEY") ?? readTrimmed(env, "SONAR_PROJECT_KEY");
+  const targetProjectKey = readTrimmed(env, "TARGET_SONAR_KEY");
+  const ciProjectKey = readTrimmed(env, "SONAR_PROJECT_KEY");
+  const projectKey = targetProjectKey ?? ciProjectKey;
   if (!projectKey) {
     throw new AdapterConfigError(
       "Missing required environment variable TARGET_SONAR_KEY (or SONAR_PROJECT_KEY) for SonarQube adapter."
@@ -104,7 +105,11 @@ export function loadSonarConfigFromEnv(
     readTrimmed(env, "SONAR_HOST_URL") ?? DEFAULT_SONAR_BASE_URL,
     "SONAR_HOST_URL"
   );
-  const organization = readTrimmed(env, "SONAR_ORGANIZATION");
+  // Avoid leaking Vegapunk CI's SONAR_ORGANIZATION onto a different TARGET_SONAR_KEY project.
+  const ciOrgApplies = !targetProjectKey || !ciProjectKey || ciProjectKey === targetProjectKey;
+  const organization =
+    readTrimmed(env, "TARGET_SONAR_ORGANIZATION") ??
+    (ciOrgApplies ? readTrimmed(env, "SONAR_ORGANIZATION") : undefined);
 
   return {
     baseUrl,

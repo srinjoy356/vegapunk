@@ -34,6 +34,24 @@ describe("gates config, S3 poller sizing, and container config", () => {
     expect(sonar.projectKey).toBe("Sourjya-Saha_marked");
     expect(sonar.organization).toBe("sourjya-saha");
 
+    // When .env sets both CI SONAR_PROJECT_KEY/SONAR_ORGANIZATION and a distinct TARGET_SONAR_KEY,
+    // do not apply the CI organization to target queries unless TARGET_SONAR_ORGANIZATION is set.
+    const mixedSonar = loadSonarConfigFromEnv({
+      ...env,
+      SONAR_PROJECT_KEY: "srinjoy356_vegapunk",
+      SONAR_ORGANIZATION: "srinjoy356",
+    });
+    expect(mixedSonar.projectKey).toBe("Sourjya-Saha_marked");
+    expect(mixedSonar.organization).toBeUndefined();
+
+    const explicitTargetOrg = loadSonarConfigFromEnv({
+      ...env,
+      SONAR_PROJECT_KEY: "srinjoy356_vegapunk",
+      SONAR_ORGANIZATION: "srinjoy356",
+      TARGET_SONAR_ORGANIZATION: "sourjya-saha",
+    });
+    expect(explicitTargetOrg.organization).toBe("sourjya-saha");
+
     const github = loadGitHubConfigFromEnv(env);
     expect(github.owner).toBe("Sourjya-Saha");
     expect(github.repo).toBe("marked");
