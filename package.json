@@ -22,6 +22,7 @@
     "@vegapunk/contract": "workspace:*",
     "@vegapunk/core": "workspace:*",
     "@vegapunk/ledger": "workspace:*",
+    "@vegapunk/report": "workspace:*",
     "@vegapunk/testing": "workspace:*"
   },
   "devDependencies": {

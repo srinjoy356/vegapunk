@@ -11,3 +11,10 @@ Running log of friction, bugs, surprises, and wins while building Vegapunk for t
   - `@future-agi/omega-core` exports all workflow & subagent primitives (`defineWorkflow`, `AgentWorkflowRunner`, `CommandSubagentRunner`, `createShellSubagentProfile`, `LocalSandbox`, `SubagentSupervisor`, `FileSubagentSessionStore`).
   - **Note**: `omega login nvidia` defaults `~/.omega/config.json` to `meta/llama-3.3-70b-instruct` (which returned HTTP 410 on NVIDIA NIM); updating `model` to a live model (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`) fixed it.
   - **Note**: `omega agents run` reads `NVIDIA_API_KEY` from process env rather than `~/.omega/connect.json`.
+
+## 2026-12-18
+- **Omega (`1.4.2`)**:
+  - `FileSubagentSessionStore` transparently writes AES-256-GCM encrypted records (`omega-encrypted-store v2`), keeping local session metadata protected on disk.
+  - `AgentWorkflowRunner.run(workflow, { input })` expects the `input` field on `AgentWorkflowRunInput` (rather than `prompt`) even when delegating to an `agentStep`.
+- **Tirion (`v0.5.0.983`)**:
+  - Verified real `TirionFixerAdapter.fix()` inside Omega `LocalSandbox({ inheritEnv: false })` cleanly resolves live `Sourjya-Saha_marked` SonarQube issue `typescript:S2310` while keeping SCM/Sonar tokens isolated.

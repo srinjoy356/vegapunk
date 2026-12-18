@@ -36,8 +36,16 @@ export interface ShiftDaemonOptions {
   heartbeatIntervalMs?: number;
   /** Optional stale-session sweep callback (e.g. TirionFixerAdapter.sweepStaleSessions). */
   onBootSweep?: () => Promise<void>;
-  /** Optional patrol cycles after queue empties (0 = exit once queue drains, useful in tests/fake mode). */
+  /** Optional patrol cycles after queue empties (0 = exit once queue drains, Infinity = run until budget/window or stop()). */
   patrolTicks?: number;
+  /** Optional Shaka LLM decision explanation hook (must hold zero SCM tools). */
+  shakaExplainer?: (params: {
+    issue: SonarIssue;
+    gateResults: readonly import("@vegapunk/contract").GateResult[];
+    decision: import("@vegapunk/contract").DecisionOutcome;
+  }) => Promise<string | undefined>;
+  /** Register SIGINT/SIGTERM graceful stop handlers during `run()` (default true). */
+  handleSignals?: boolean;
   /** Optional hook called at shift end to generate report artifacts. */
   onShiftEnd?: (summary: ShiftRunSummary) => Promise<{ reportPaths?: string[] } | void>;
 }
@@ -68,6 +76,7 @@ export class VegapunkDaemon {
   private readonly york: YorkGovernor;
   private readonly mergedPrs: MergedPrRecord[] = [];
   private heartbeatTimer?: ReturnType<typeof setInterval>;
+  private stopping = false;
 
   constructor(options: ShiftDaemonOptions) {
     this.options = options;
@@ -112,6 +121,26 @@ export class VegapunkDaemon {
     }
   }
 
+  /** Requests a graceful stop after the currently executing workflow step completes. */
+  stop(): void {
+    this.stopping = true;
+  }
+
+  private recordMergedPr(issueKey: string, prNumber: number, rolledBack = false): void {
+    const existing = this.mergedPrs.find((m) => m.prNumber === prNumber);
+    if (existing) {
+      if (rolledBack) {
+        existing.rolledBack = true;
+      }
+      return;
+    }
+    this.mergedPrs.push({ issueKey, prNumber, rolledBack });
+  }
+
+  private shouldContinue(): boolean {
+    return !this.stopping && this.york.canContinue(this.options.ports.clock.now());
+  }
+
   /** Reconciles worktrees and incomplete checkpoints against real SCM state on boot. */
   private async reconcileOnBoot(
     crashDetected: boolean
@@ -138,6 +167,10 @@ export class VegapunkDaemon {
       const completed = new Set(cp.checkpoint.completedNodeIds);
       if (completed.has("prepare_wt") && !completed.has("fix")) {
         await this.options.ports.worktree.reset(issue.key);
+      }
+      const existingPr = await this.options.ports.scm.findPullRequest(`vegapunk/${issue.key}`);
+      if (existingPr?.state === "merged") {
+        this.recordMergedPr(issue.key, existingPr.number);
       }
       resumedIssues.push(issue);
     }
@@ -203,6 +236,12 @@ export class VegapunkDaemon {
     const isRestart = existingEvents.length > 0 || lock.recoveredFromCrash;
 
     this.startHeartbeat();
+    const signalStop = () => this.stop();
+    const bindSignals = this.options.handleSignals !== false;
+    if (bindSignals) {
+      process.once("SIGINT", signalStop);
+      process.once("SIGTERM", signalStop);
+    }
 
     try {
       if (lock.recoveredFromCrash) {
@@ -248,11 +287,13 @@ export class VegapunkDaemon {
         if (e.type === "pr_merged" && e.issueKey && e.evidence?.prUrl) {
           const match = /\/pull\/(\d+)$/.exec(e.evidence.prUrl);
           if (match?.[1]) {
-            this.mergedPrs.push({
-              issueKey: e.issueKey,
-              prNumber: Number(match[1]),
-              rolledBack: false,
-            });
+            this.recordMergedPr(e.issueKey, Number(match[1]));
+          }
+        }
+        if (e.type === "rollback" && e.evidence?.prUrl) {
+          const target = this.mergedPrs.find((m) => m.issueKey === e.issueKey);
+          if (target) {
+            target.rolledBack = true;
           }
         }
       }
@@ -261,7 +302,7 @@ export class VegapunkDaemon {
       const baseRef = this.options.baseRef ?? "main";
 
       const processIssue = async (issue: SonarIssue) => {
-        if (!this.york.canContinue(this.options.ports.clock.now())) {
+        if (!this.shouldContinue()) {
           return;
         }
         const { run } = await runOrResumeIssueWorkflow(
@@ -273,6 +314,7 @@ export class VegapunkDaemon {
             extraGates: this.options.extraGates,
             gatePollIntervalMs: this.options.gatePollIntervalMs,
             gatePollMaxAttempts: this.options.gatePollMaxAttempts,
+            shakaExplainer: this.options.shakaExplainer,
           },
           {
             issue,
@@ -288,17 +330,16 @@ export class VegapunkDaemon {
           outcomes.push(out);
           handledKeys.add(out.issueKey);
           if (out.finalState === "MERGED" && out.prNumber !== undefined) {
-            this.mergedPrs.push({
-              issueKey: out.issueKey,
-              prNumber: out.prNumber,
-              rolledBack: false,
-            });
+            this.recordMergedPr(out.issueKey, out.prNumber);
           }
         }
       };
 
       // 1. Finish any resumed in-flight issues first
       for (const issue of resumedIssues) {
+        if (!this.shouldContinue()) {
+          break;
+        }
         if (!handledKeys.has(issue.key)) {
           await processIssue(issue);
         }
@@ -307,7 +348,7 @@ export class VegapunkDaemon {
       // 2. Fetch and triage batch
       const remainingCap = Math.max(0, this.options.policy.maxIssues - handledKeys.size);
       const openIssues =
-        remainingCap > 0
+        remainingCap > 0 && this.shouldContinue()
           ? await this.options.ports.issueSource.listOpenIssues(remainingCap * 2)
           : [];
       const batch = selectBatch(openIssues, handledKeys, remainingCap);
@@ -329,7 +370,7 @@ export class VegapunkDaemon {
         Math.max(1, queue.length)
       );
       const workers = Array.from({ length: workerCount }, async () => {
-        while (queue.length > 0 && this.york.canContinue(this.options.ports.clock.now())) {
+        while (queue.length > 0 && this.shouldContinue()) {
           const next = queue.shift();
           if (next) {
             await processIssue(next);
@@ -342,11 +383,14 @@ export class VegapunkDaemon {
       const rolledBackPrNumbers: number[] = [];
       const patrolTicks = this.options.patrolTicks ?? 0;
       for (let tick = 1; tick <= patrolTicks; tick += 1) {
-        if (!this.york.canContinue(this.options.ports.clock.now())) {
+        if (!this.shouldContinue()) {
           break;
         }
         if (tick > 1) {
           await this.options.ports.clock.sleep(this.options.policy.patrol.pollMs);
+        }
+        if (!this.shouldContinue()) {
+          break;
         }
         const reverted = await this.runPatrolTick(tick);
         rolledBackPrNumbers.push(...reverted);
@@ -381,6 +425,10 @@ export class VegapunkDaemon {
 
       return summary;
     } finally {
+      if (bindSignals) {
+        process.off("SIGINT", signalStop);
+        process.off("SIGTERM", signalStop);
+      }
       this.stopHeartbeat();
       releasePidLock(lockPath);
     }

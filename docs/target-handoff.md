@@ -19,15 +19,15 @@ Pick **one** permissive open-source JS/TS or Python repo with a fast test suite 
 
 ---
 
-## Target Handoff Note (Fill & Post in Team Chat)
+## Target Handoff Note (Delivered by Sourjya)
 
 ```text
 TARGET HANDOFF NOTE
-- Fork URL: https://github.com/Sourjya-Saha/<repo>
-- Default branch: main (or master)
-- SonarQube Project Key: <org>_<repo>
-- Test Command: <exact command, e.g. npm test>
-- Open Issues (SonarQube): <total> (Bugs: X, Vulnerabilities: Y, Code Smells: Z, Hotspots: W)
-- Spike S3 (PR Gate Timing): <e.g. 45s via Automatic Analysis / 90s via GitHub Actions CI scan>
-- Token: shared privately via DM
+- Fork URL: https://github.com/Sourjya-Saha/marked
+- Default branch: master
+- SonarQube Project Key: Sourjya-Saha_marked
+- Test Command: npm test
+- Open Issues (SonarQube): 119 (Security: 9, Reliability: 94, Maintainability: 16, Hotspots: 0)
+- Spike S3 (PR Gate Timing): ~1 minute via Automatic Analysis (no CI scan workflow needed)
+- Token: stored privately in local .env as TARGET_GITHUB_TOKEN (fork-scoped PAT, never committed)
 ```

@@ -175,6 +175,9 @@ importers:
       '@vegapunk/ledger':
         specifier: workspace:*
         version: link:packages/ledger
+      '@vegapunk/report':
+        specifier: workspace:*
+        version: link:packages/report
       '@vegapunk/testing':
         specifier: workspace:*
         version: link:packages/testing

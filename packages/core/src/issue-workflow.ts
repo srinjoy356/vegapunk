@@ -58,6 +58,11 @@ export interface IssueWorkflowDeps {
   extraGates?: readonly Gate[];
   gatePollIntervalMs?: number;
   gatePollMaxAttempts?: number;
+  shakaExplainer?: (params: {
+    issue: SonarIssue;
+    gateResults: readonly GateResult[];
+    decision: DecisionOutcome;
+  }) => Promise<string | undefined>;
 }
 
 const WORKFLOW_ID = "vegapunk-issue-v1";
@@ -142,6 +147,7 @@ export function buildIssueWorkflowDefinition(): AgentWorkflow {
         arguments: {
           issue: "{{input.issue}}",
           decision: "{{nodes.decide.content}}",
+          gates: "{{nodes.sonar_gate.content.gates}}",
           prNumber: "{{nodes.open_pr.content.prNumber}}",
           prUrl: "{{nodes.open_pr.content.prUrl}}",
           branch: "{{nodes.commit_push.content.branch}}",
@@ -169,7 +175,8 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
   const { ports, ledger, york } = deps;
   const registry = new ToolRegistry();
   const pollIntervalMs = deps.gatePollIntervalMs ?? 5_000;
-  const pollMaxAttempts = deps.gatePollMaxAttempts ?? 12;
+  // Spike S3 measured ~1m via SonarCloud Automatic Analysis; 36x5s = 3m gives safe headroom.
+  const pollMaxAttempts = deps.gatePollMaxAttempts ?? 36;
 
   const emitStepStarted = (issueKey: string, stepId: string, attempt: number) => {
     ledger.append({
@@ -657,6 +664,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
   registerStepTool<{
     issue: SonarIssue;
     decision: DecisionOutcome;
+    gates?: GateResult[];
     prNumber: number | null;
     prUrl: string | null;
     branch: string;
@@ -670,6 +678,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     {
       issue: "object",
       decision: "object",
+      gates: "array",
       prNumber: "number",
       prUrl: "string",
       branch: "string",
@@ -681,6 +690,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     async ({
       issue,
       decision,
+      gates = [],
       prNumber,
       prUrl,
       branch,
@@ -693,6 +703,9 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       emitStepStarted(issue.key, "merge_or_queue", attempt);
 
       const baseState: IssueState = localPassed ? "PR_OPEN" : "VERIFIED";
+      const rationale = deps.shakaExplainer
+        ? await deps.shakaExplainer({ issue, gateResults: gates, decision })
+        : undefined;
       let finalState: IssueState;
 
       if (decision.decision === "MERGE" && prNumber !== null) {
@@ -711,6 +724,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
           issueKey: issue.key,
           state: "MERGED",
           message: `Merged PR #${prNumber} for ${issue.key} under green gates`,
+          ...(rationale ? { data: { rationale } } : {}),
           evidence: {
             branch,
             ...(commitSha ? { commitSha } : {}),
@@ -733,6 +747,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
           issueKey: issue.key,
           state: "NEEDS_HUMAN",
           message: `Queued ${issue.key} for human review: ${decision.reasons.join("; ")}`,
+          ...(rationale ? { data: { rationale } } : {}),
           evidence: {
             ...(prUrl ? { prUrl } : {}),
             ...(sonarUrl ? { sonarUrl } : {}),
@@ -752,6 +767,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
           issueKey: issue.key,
           state: "REJECTED",
           message: `Rejected ${issue.key}: ${decision.reasons.join("; ")}`,
+          ...(rationale ? { data: { rationale } } : {}),
           evidence: {
             ...(prUrl ? { prUrl } : {}),
             ...(sonarUrl ? { sonarUrl } : {}),

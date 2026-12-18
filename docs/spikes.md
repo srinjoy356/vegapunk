@@ -17,3 +17,9 @@
   - Durable runs: `DurableRunController`, `DurableRunWorker`, `SqliteDurableRunStore`
 - Verified `AgentWorkflowRunner` emits `"workflow.checkpointed"` events synchronously between supersteps and resumes via `runner.resume(workflow, { input }, { checkpoint })`.
 - Verified `CommandSubagentRunner` + `LocalSandbox({ inheritEnv: false })` isolates child env so Tirion never receives `GITHUB_TOKEN`.
+
+## Day-2 Real-Target End-to-End Smoke (`Sourjya-Saha/marked` + `Sourjya-Saha_marked`)
+- Verified `Sourjya-Saha/marked` (`master`) `npm ci && npm test` completes in ~29s (`425/425` unit tests, UMD, CJS, attw types, eslint).
+- Executed real `TirionFixerAdapter.fix()` (real `tirion v0.5.0.983` binary inside `LocalSandbox`) on live SonarCloud issue `AaKIaQi2v2QS2ug_3gv7` (`typescript:S2310` at `src/helpers.ts:361`):
+  - Returned `ok: true`, `sessionId: sess_d84104ca29ed26df`, `costUsd: 0.064353` (`126,784` in / `1,923` out tokens), and `npm test` passed `425/425` on the edited scratch worktree.
+- Executed real `explainDecisionWithShaka()` via Omega `agentStep` (`tools: []`) against NVIDIA NIM (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`).

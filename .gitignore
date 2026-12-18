@@ -1,6 +1,7 @@
 # Secrets & local planning - NEVER commit
 key.txt
 ins.txt
+sourjya-handoff.txt
 .env
 .env.*
 !.env.example

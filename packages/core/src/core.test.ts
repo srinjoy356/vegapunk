@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { echoModel } from "@future-agi/omega-core";
 import {
   FakePortInRealShiftError,
   type Policy,
@@ -16,6 +17,7 @@ import {
   YorkGovernor,
   acquirePidLock,
   buildTirionPrompt,
+  explainDecisionWithShaka,
   formatPrBody,
   parseTirionResultJson,
   releasePidLock,
@@ -130,14 +132,57 @@ describe("core: Shaka triage & PR formatting", () => {
     expect(batch.map((i) => i.key)).toEqual(["C1", "A1"]);
   });
 
-  it("formats PR body with required trailers", () => {
+  it("formats PR body with required trailers and optional Shaka rationale", () => {
     const body = formatPrBody({
       issue: issues[0]!,
       shiftId: "s1217",
       fixSummary: "Removed dead variable",
+      rationale: "All gates passed with zero regression.",
     });
     expect(body).toContain("Vegapunk-Issue: A1");
     expect(body).toContain("Vegapunk-Shift: s1217");
+    expect(body).toContain("### Shaka Rationale");
+    expect(body).toContain("All gates passed with zero regression.");
+  });
+
+  it("explains fixed decisions via Omega agentStep(tools:[]) and falls back safely", async () => {
+    const issue = issues[0]!;
+    const decision = { decision: "MERGE" as const, reasons: ["All gates passed"] };
+    const gateResults = [
+      { gateId: "tests_green", status: "pass" as const, reason: "42/42", evidence: {} },
+    ];
+
+    const deterministic = await explainDecisionWithShaka({
+      issue,
+      gateResults,
+      decision,
+    });
+    expect(deterministic).toContain("A1");
+    expect(deterministic).toContain("MERGE");
+
+    const omegaReply = await explainDecisionWithShaka({
+      issue,
+      gateResults,
+      decision,
+      provider: echoModel("shaka-echo"),
+    });
+    expect(omegaReply).toContain("Echo:");
+    expect(omegaReply).toContain("Fixed Decision: MERGE");
+
+    const failingProvider = {
+      ...echoModel("shaka-fail"),
+      async generate(): Promise<never> {
+        throw new Error("provider unavailable");
+      },
+    };
+    const safeFallback = await explainDecisionWithShaka({
+      issue,
+      gateResults,
+      decision,
+      provider: failingProvider,
+    });
+    expect(safeFallback).toContain("A1");
+    expect(safeFallback).toContain("1/1 gates passed");
   });
 });
 
@@ -445,5 +490,61 @@ describe("core: runWithWatchdog", () => {
     expect(res.lastExitCode).toBe(0);
     expect(restarts).toEqual([1]);
     expect(readFileSync(countFile, "utf8")).toBe("2");
+  });
+});
+
+describe("core: VegapunkDaemon graceful stop & shaka rationale", () => {
+  it("stops continuous patrol cleanly when daemon.stop() is invoked", async () => {
+    const dir = makeTempDir("vp-daemon-stop-");
+    const shiftDir = join(dir, "runs");
+    const stateDir = join(dir, ".vegapunk");
+    const ports = createFakePorts([
+      {
+        key: "STOP-1",
+        rule: "ts:S1",
+        type: "CODE_SMELL",
+        severity: "MINOR",
+        file: "src/a.ts",
+        message: "msg",
+        effortMinutes: 5,
+      },
+    ]);
+
+    let tickCount = 0;
+    const origMainStatus = ports.scm.mainStatus.bind(ports.scm);
+    const daemon = new VegapunkDaemon({
+      shiftId: "s-stop",
+      shiftDir,
+      stateDir,
+      baseRef: "master",
+      policy: { ...TEST_POLICY, concurrency: 1 },
+      ports,
+      synthetic: true,
+      gatePollIntervalMs: 1,
+      heartbeatIntervalMs: 0,
+      patrolTicks: Number.POSITIVE_INFINITY,
+      handleSignals: false,
+      shakaExplainer: async ({ issue, gateResults, decision }) =>
+        explainDecisionWithShaka({
+          issue,
+          gateResults,
+          decision,
+          provider: echoModel("shaka-daemon"),
+        }),
+    });
+
+    ports.scm.mainStatus = async () => {
+      tickCount += 1;
+      if (tickCount >= 1) {
+        daemon.stop();
+      }
+      return origMainStatus();
+    };
+
+    const summary = await daemon.run();
+    expect(tickCount).toBe(1);
+    expect(summary.outcomes).toHaveLength(1);
+    const events = readLedger(join(shiftDir, "ledger.jsonl"));
+    expect(events.some((e) => e.type === "pr_merged" && typeof e.data?.rationale === "string")).toBe(true);
   });
 });
