@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parsePolicy } from "@vegapunk/contract";
 import {
   VegapunkDaemon,
@@ -11,7 +12,7 @@ import { readLedger } from "@vegapunk/ledger";
 import { generateMorningReport } from "@vegapunk/report";
 import { createShowcaseFakePorts } from "@vegapunk/testing";
 
-function getArg(args: string[], flag: string): string | undefined {
+export function getArg(args: readonly string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
   if (idx !== -1 && idx + 1 < args.length) {
     return args[idx + 1];
@@ -20,7 +21,10 @@ function getArg(args: string[], flag: string): string | undefined {
 }
 
 /** Loads key=value pairs from local .env without overwriting already-set env vars. */
-function loadLocalEnv(repoRoot: string): void {
+export function loadLocalEnv(
+  repoRoot: string,
+  targetEnv: Record<string, string | undefined> = process.env
+): void {
   const envPath = join(repoRoot, ".env");
   if (!existsSync(envPath)) {
     return;
@@ -43,18 +47,18 @@ function loadLocalEnv(repoRoot: string): void {
     ) {
       value = value.slice(1, -1);
     }
-    if (key && process.env[key] === undefined) {
-      process.env[key] = value;
+    if (key && targetEnv[key] === undefined) {
+      targetEnv[key] = value;
     }
   }
 }
 
-function loadPolicyFile(repoRoot: string) {
+export function loadPolicyFile(repoRoot: string) {
   const policyPath = join(repoRoot, "policy", "policy.json");
   return parsePolicy(JSON.parse(readFileSync(policyPath, "utf8")));
 }
 
-function writeMorningReportFiles(shiftDir: string): string[] {
+export function writeMorningReportFiles(shiftDir: string): string[] {
   const ledgerPath = join(shiftDir, "ledger.jsonl");
   const events = readLedger(ledgerPath);
   const report = generateMorningReport(events);
@@ -67,8 +71,10 @@ function writeMorningReportFiles(shiftDir: string): string[] {
   return [mdPath, htmlPath, discordPath];
 }
 
-async function runFakeShiftCommand(args: string[]): Promise<void> {
-  const repoRoot = process.cwd();
+export async function runFakeShiftCommand(
+  args: readonly string[],
+  repoRoot: string = process.cwd()
+): Promise<Record<string, unknown>> {
   const shiftId = getArg(args, "--shift-id") ?? "fake-s01";
   const outBase = resolve(repoRoot, getArg(args, "--out") ?? join("runs", shiftId));
   const stateDir = resolve(repoRoot, getArg(args, "--state-dir") ?? join(".vegapunk", shiftId));
@@ -117,39 +123,39 @@ async function runFakeShiftCommand(args: string[]): Promise<void> {
   });
 
   const summary = await daemon.run();
-  console.log(
-    JSON.stringify(
-      {
-        mode: "fake",
-        shiftId: summary.shiftId,
-        shiftDir: summary.shiftDir,
-        issuesProcessed: summary.outcomes.length,
-        rolledBackPrNumbers: summary.rolledBackPrNumbers,
-        usdSpent: summary.budget.usdSpent,
-        reportPaths: generatedReports,
-      },
-      null,
-      2
-    )
-  );
+  const payload = {
+    mode: "fake",
+    shiftId: summary.shiftId,
+    shiftDir: summary.shiftDir,
+    issuesProcessed: summary.outcomes.length,
+    rolledBackPrNumbers: summary.rolledBackPrNumbers,
+    usdSpent: summary.budget.usdSpent,
+    reportPaths: generatedReports,
+  };
+  console.log(JSON.stringify(payload, null, 2));
+  return payload;
 }
 
-function runReportCommand(args: string[]): void {
-  const repoRoot = process.cwd();
+export function runReportCommand(
+  args: readonly string[],
+  repoRoot: string = process.cwd()
+): { exitCode: number; reportPaths?: string[] } {
   const shiftId = getArg(args, "--shift-id") ?? "fake-s01";
   const shiftDir = resolve(repoRoot, getArg(args, "--out") ?? join("runs", shiftId));
   const ledgerPath = join(shiftDir, "ledger.jsonl");
   if (!existsSync(ledgerPath)) {
     console.error(`Ledger not found at ${ledgerPath}`);
-    process.exitCode = 2;
-    return;
+    return { exitCode: 2 };
   }
   const reportPaths = writeMorningReportFiles(shiftDir);
   console.log(JSON.stringify({ shiftId, shiftDir, reportPaths }, null, 2));
+  return { exitCode: 0, reportPaths };
 }
 
-function runKillSwitchCommand(args: string[]): void {
-  const repoRoot = process.cwd();
+export function runKillSwitchCommand(
+  args: readonly string[],
+  repoRoot: string = process.cwd()
+): { exitCode: number; stateDir: string } {
   const shiftId = getArg(args, "--shift-id") ?? "shift-live";
   const stateDir = resolve(repoRoot, getArg(args, "--state-dir") ?? join(".vegapunk", shiftId));
   const reason = getArg(args, "--reason") ?? "Operator invoked emergency kill-switch";
@@ -157,36 +163,36 @@ function runKillSwitchCommand(args: string[]): void {
   const york = YorkGovernor.open(stateDir, shiftId, policy);
   const snapshot = york.triggerKillSwitch(reason);
   console.log(JSON.stringify({ action: "kill-switch", stateDir, snapshot }, null, 2));
+  return { exitCode: 0, stateDir };
 }
 
-async function main(): Promise<void> {
-  loadLocalEnv(process.cwd());
-  const args = process.argv.slice(2);
+export async function runCli(
+  args: readonly string[],
+  repoRoot: string = process.cwd()
+): Promise<number> {
+  loadLocalEnv(repoRoot);
   const cmd = args[0];
 
   if (cmd === "shift" && args.includes("--fake")) {
-    await runFakeShiftCommand(args.slice(1));
-    return;
+    await runFakeShiftCommand(args.slice(1), repoRoot);
+    return 0;
   }
 
   if (cmd === "report") {
-    runReportCommand(args.slice(1));
-    return;
+    return runReportCommand(args.slice(1), repoRoot).exitCode;
   }
 
   if (cmd === "kill-switch") {
-    runKillSwitchCommand(args.slice(1));
-    return;
+    return runKillSwitchCommand(args.slice(1), repoRoot).exitCode;
   }
 
   if (cmd === "watchdog") {
     const rest = args.slice(1);
     const result = await runWithWatchdog({
       args: ["tsx", "scripts/vegapunk.ts", ...rest],
-      cwd: process.cwd(),
+      cwd: repoRoot,
     });
-    process.exitCode = result.lastExitCode ?? 0;
-    return;
+    return result.lastExitCode ?? 0;
   }
 
   if (cmd === "shift") {
@@ -200,14 +206,19 @@ async function main(): Promise<void> {
     console.error(
       `Real shift target=${targetRepo} sonar=${targetSonar} baseRef=${baseRef}. Wire @vegapunk/gates adapters before starting real shift, or use 'shift --fake' for synthetic verification.`
     );
-    process.exitCode = 2;
-    return;
+    return 2;
   }
 
   console.error(
     "Usage: pnpm vegapunk <shift --fake | report | kill-switch | watchdog> [options]"
   );
-  process.exitCode = 2;
+  return 2;
 }
 
-await main();
+const isEntrypoint =
+  typeof process.argv[1] === "string" &&
+  resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1]);
+
+if (isEntrypoint) {
+  process.exitCode = await runCli(process.argv.slice(2), process.cwd());
+}

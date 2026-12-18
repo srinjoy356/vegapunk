@@ -547,4 +547,53 @@ describe("core: VegapunkDaemon graceful stop & shaka rationale", () => {
     const events = readLedger(join(shiftDir, "ledger.jsonl"));
     expect(events.some((e) => e.type === "pr_merged" && typeof e.data?.rationale === "string")).toBe(true);
   });
+
+  it("deduplicates merged PR tracking across ledger replay and rollback reconciliation", async () => {
+    const dir = makeTempDir("vp-daemon-reconcile-");
+    const shiftDir = join(dir, "runs");
+    const stateDir = join(dir, ".vegapunk");
+    const ports = createFakePorts([]);
+
+    const { LedgerWriter } = await import("@vegapunk/ledger");
+    const ledger = LedgerWriter.open({
+      shiftDir,
+      shiftId: "s-recon",
+      synthetic: true,
+    });
+    ledger.append({
+      subject: "REC-1",
+      agent: "shaka",
+      type: "pr_merged",
+      issueKey: "REC-1",
+      state: "MERGED",
+      message: "Merged PR #44",
+      evidence: { prUrl: "https://github.com/Sourjya-Saha/marked/pull/44" },
+    });
+    ledger.append({
+      subject: "REC-1",
+      agent: "atlas",
+      type: "rollback",
+      issueKey: "REC-1",
+      state: "ROLLED_BACK",
+      message: "Reverted PR #44",
+      evidence: { prUrl: "https://github.com/Sourjya-Saha/marked/pull/45" },
+    });
+
+    const daemon = new VegapunkDaemon({
+      shiftId: "s-recon",
+      shiftDir,
+      stateDir,
+      policy: { ...TEST_POLICY, concurrency: 1 },
+      ports,
+      synthetic: true,
+      heartbeatIntervalMs: 0,
+      patrolTicks: 1,
+      handleSignals: true,
+    });
+
+    ports.scm.setMainHealth({ ciGreen: false, sonarGateOk: false });
+    const summary = await daemon.run();
+    // Since REC-1 was already rolled back in ledger replay, patrol does not re-revert PR #44
+    expect(summary.rolledBackPrNumbers).toEqual([]);
+  });
 });
