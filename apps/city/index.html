@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Egghead City — Vegapunk Night Shift</title>
+    <style>
+      :root {
+        --bg-night: #070b14;
+        --bg-panel: rgba(11, 18, 32, 0.9);
+        --border-neon: #1e3a5f;
+        --cyan: #38bdf8;
+        --emerald: #34d399;
+        --amber: #fbbf24;
+        --crimson: #f87171;
+        --purple: #a78bfa;
+        --text-main: #e2e8f0;
+        --text-muted: #94a3b8;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: var(--bg-night);
+        color: var(--text-main);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        overflow: hidden;
+      }
+      #app {
+        display: grid;
+        grid-template-rows: 48px 1fr 190px;
+        grid-template-columns: 1fr 340px;
+        width: 100vw;
+        height: 100vh;
+      }
+      header {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 16px;
+        background: var(--bg-panel);
+        border-bottom: 1px solid var(--border-neon);
+        font-size: 13px;
+      }
+      .hud-title {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: var(--cyan);
+      }
+      .badge {
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+      }
+      .badge-simulated {
+        background: rgba(251, 191, 36, 0.18);
+        border: 1px solid var(--amber);
+        color: var(--amber);
+      }
+      .badge-blackout {
+        background: rgba(248, 113, 113, 0.25);
+        border: 1px solid var(--crimson);
+        color: var(--crimson);
+      }
+      .badge-live {
+        background: rgba(52, 211, 153, 0.18);
+        border: 1px solid var(--emerald);
+        color: var(--emerald);
+      }
+      .hud-metrics {
+        display: flex;
+        gap: 18px;
+        font-size: 12px;
+      }
+      .metric strong {
+        color: var(--cyan);
+      }
+      #stage-container {
+        position: relative;
+        overflow: hidden;
+        background: radial-gradient(circle at 50% 40%, #0f1c36 0%, #070b14 75%);
+      }
+      #simulated-watermark {
+        position: absolute;
+        top: 14px;
+        left: 16px;
+        pointer-events: none;
+        padding: 4px 10px;
+        border: 1px dashed rgba(251, 191, 36, 0.7);
+        background: rgba(11, 18, 32, 0.75);
+        color: var(--amber);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        display: none;
+      }
+      #blackout-banner {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        padding: 14px 24px;
+        border: 2px solid var(--crimson);
+        background: rgba(7, 11, 20, 0.92);
+        color: var(--crimson);
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        display: none;
+        text-align: center;
+      }
+      aside {
+        grid-row: 2 / 4;
+        grid-column: 2;
+        background: var(--bg-panel);
+        border-left: 1px solid var(--border-neon);
+        padding: 12px;
+        overflow-y: auto;
+        font-size: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .panel-card {
+        border: 1px solid var(--border-neon);
+        border-radius: 6px;
+        padding: 10px;
+        background: rgba(7, 11, 20, 0.6);
+      }
+      .panel-card h3 {
+        margin: 0 0 8px 0;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--cyan);
+      }
+      .kv {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 4px;
+      }
+      .kv span:first-child {
+        color: var(--text-muted);
+      }
+      .legend-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 4px;
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        display: inline-block;
+      }
+      #log-feed {
+        grid-row: 3;
+        grid-column: 1;
+        background: var(--bg-panel);
+        border-top: 1px solid var(--border-neon);
+        padding: 8px 12px;
+        overflow-y: auto;
+        font-size: 11px;
+        line-height: 1.5;
+      }
+      .log-line {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .log-line.synthetic {
+        color: var(--amber);
+      }
+      .replay-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      input[type="range"] {
+        width: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <header>
+        <div class="hud-title">
+          <span>EGGHEAD CITY</span>
+          <span id="mode-badge" class="badge badge-live">REPLAY</span>
+          <span id="simulated-badge" class="badge badge-simulated" style="display: none">SIMULATED</span>
+          <span id="blackout-badge" class="badge badge-blackout" style="display: none">BLACKOUT</span>
+        </div>
+        <div class="hud-metrics">
+          <div class="metric">SHIFT: <strong id="hud-shift">—</strong></div>
+          <div class="metric">ACTIVE: <strong id="hud-active">—</strong></div>
+          <div class="metric">MERGED: <strong id="hud-merged">0</strong></div>
+          <div class="metric">HUMAN: <strong id="hud-human">0</strong></div>
+          <div class="metric">REJECTED: <strong id="hud-rejected">0</strong></div>
+          <div class="metric">REVERTED: <strong id="hud-reverted">0</strong></div>
+          <div class="metric">DEBT: <strong id="hud-debt">0m</strong></div>
+          <div class="metric">COST: <strong id="hud-cost">$0.00</strong></div>
+          <div class="metric">UPTIME: <strong id="hud-uptime">00:00:00</strong></div>
+        </div>
+      </header>
+
+      <main id="stage-container">
+        <div id="simulated-watermark">SIMULATED LEDGER DATA</div>
+        <div id="blackout-banner">
+          GRID BLACKOUT — HEARTBEAT STALE<br />
+          <small id="blackout-detail">Awaiting daemon recovery...</small>
+        </div>
+      </main>
+
+      <aside>
+        <div class="panel-card">
+          <h3>Replay Scrubber</h3>
+          <div class="replay-bar">
+            <button id="btn-play" type="button">Play</button>
+            <input id="scrubber" type="range" min="0" max="0" value="0" />
+            <span id="scrubber-seq">0/0</span>
+          </div>
+        </div>
+
+        <div class="panel-card" id="provenance-panel">
+          <h3>Provenance Inspector</h3>
+          <div id="provenance-body" style="color: var(--text-muted)">
+            Click any building or drone to inspect ledger provenance.
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <h3>Gate Status</h3>
+          <div id="gate-status-body" style="color: var(--text-muted)">No gate events yet.</div>
+        </div>
+
+        <div class="panel-card">
+          <h3>District Legend</h3>
+          <div class="legend-item"><span class="dot" style="background: #38bdf8"></span>SonarQube Harbor &amp; Shaka Dome</div>
+          <div class="legend-item"><span class="dot" style="background: #fbbf24"></span>Edison Workshop (Tirion) &amp; York Vault</div>
+          <div class="legend-item"><span class="dot" style="background: #34d399"></span>Pythagoras Lab &amp; Mainland Gate</div>
+          <div class="legend-item"><span class="dot" style="background: #f87171"></span>Atlas Revert Dock &amp; Lilith Defense</div>
+          <div class="legend-item"><span class="dot" style="background: #a78bfa"></span>Punk Records Archive</div>
+        </div>
+      </aside>
+
+      <section id="log-feed" aria-label="Live Log Feed"></section>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

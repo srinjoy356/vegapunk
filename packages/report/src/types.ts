@@ -1,0 +1,53 @@
+import type { IssueState } from "@vegapunk/contract";
+
+export interface IssueOutcomeRow {
+  issueKey: string;
+  finalState: IssueState;
+  prUrl?: string;
+  sonarUrl?: string;
+  commitSha?: string;
+  branch?: string;
+  testsBefore?: string;
+  testsAfter?: string;
+  debtMinutes: number;
+  costUsd: number;
+  reason?: string;
+}
+
+export interface FailureEntry {
+  kind: "rejected" | "rolled_back" | "crash" | "step_retried";
+  ts: string;
+  issueKey?: string;
+  eventId: string;
+  message: string;
+}
+
+export interface MorningReportSummary {
+  shiftId: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  uptimeSeconds: number;
+  hasSynthetic: boolean;
+  attempted: number;
+  merged: number;
+  needsHuman: number;
+  rejected: number;
+  rolledBack: number;
+  crashes: number;
+  retriesAfterCrash: number;
+  debtMinutesBurned: number;
+  costUsd: number;
+  issues: IssueOutcomeRow[];
+  failures: FailureEntry[];
+}
+
+export interface MorningReportOptions {
+  satelliteNotes?: Partial<Record<"shaka" | "edison" | "pythagoras" | "york" | "atlas" | "lilith", string>>;
+}
+
+export interface MorningReportOutput {
+  summary: MorningReportSummary;
+  markdown: string;
+  html: string;
+  discordMessage: string;
+}
