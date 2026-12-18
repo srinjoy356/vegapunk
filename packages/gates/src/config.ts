@@ -28,6 +28,26 @@ function readTrimmed(env: EnvRecord, key: string): string | undefined {
   return value && value.length > 0 ? value : undefined;
 }
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
+function trimSlashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 47) {
+    start += 1;
+  }
+  while (end > start && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(start, end);
+}
+
 function normalizeBaseUrl(url: string, label: string): string {
   let parsed: URL;
   try {
@@ -40,7 +60,7 @@ function normalizeBaseUrl(url: string, label: string): string {
       `Unsupported protocol '${parsed.protocol}' for ${label}; expected http or https.`
     );
   }
-  return parsed.toString().replace(/\/+$/, "");
+  return trimTrailingSlashes(parsed.toString());
 }
 
 /** Parses a GitHub repository URL or `owner/repo` slug into owner and repo names. */
@@ -48,7 +68,7 @@ export function parseGitHubRepoSlug(repoUrlOrSlug: string): {
   owner: string;
   repo: string;
 } {
-  const trimmed = repoUrlOrSlug.trim().replace(/\/+$/, "");
+  const trimmed = trimTrailingSlashes(repoUrlOrSlug.trim());
   const slugMatch = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(
     trimmed
   );
@@ -65,7 +85,8 @@ export function parseGitHubRepoSlug(repoUrlOrSlug: string): {
     );
   }
 
-  const segments = parsed.pathname.replace(/^\/+|\/+$/g, "").split("/");
+  const cleanedPath = trimSlashes(parsed.pathname);
+  const segments = cleanedPath.split("/");
   const owner = segments[0];
   const rawRepo = segments[1];
   if (!owner || !rawRepo) {

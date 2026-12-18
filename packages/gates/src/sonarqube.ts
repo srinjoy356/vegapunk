@@ -50,14 +50,40 @@ export function parseSonarEffortMinutes(raw: unknown): number {
     return 0;
   }
   const normalized = raw.trim().toLowerCase();
-  const dayMatch = /(\d+)\s*d/.exec(normalized);
-  const hourMatch = /(\d+)\s*h/.exec(normalized);
-  const minMatch = /(\d+)\s*min/.exec(normalized);
+  let totalMinutes = 0;
+  let idx = 0;
 
-  const days = dayMatch?.[1] ? Number.parseInt(dayMatch[1], 10) : 0;
-  const hours = hourMatch?.[1] ? Number.parseInt(hourMatch[1], 10) : 0;
-  const mins = minMatch?.[1] ? Number.parseInt(minMatch[1], 10) : 0;
-  return days * 8 * 60 + hours * 60 + mins;
+  while (idx < normalized.length) {
+    const code = normalized.charCodeAt(idx);
+    if (code < 48 || code > 57) {
+      idx += 1;
+      continue;
+    }
+    const numStart = idx;
+    while (
+      idx < normalized.length &&
+      normalized.charCodeAt(idx) >= 48 &&
+      normalized.charCodeAt(idx) <= 57
+    ) {
+      idx += 1;
+    }
+    const value = Number.parseInt(normalized.slice(numStart, idx), 10);
+    while (idx < normalized.length && normalized[idx] === " ") {
+      idx += 1;
+    }
+    if (normalized.startsWith("min", idx)) {
+      totalMinutes += value;
+      idx += 3;
+    } else if (normalized[idx] === "d") {
+      totalMinutes += value * 8 * 60;
+      idx += 1;
+    } else if (normalized[idx] === "h") {
+      totalMinutes += value * 60;
+      idx += 1;
+    }
+  }
+
+  return totalMinutes;
 }
 
 /** Strips `<projectKey>:` prefix from a SonarQube component key to yield a repo-relative path. */
