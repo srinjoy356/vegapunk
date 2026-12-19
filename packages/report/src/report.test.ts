@@ -81,4 +81,111 @@ describe("report: morning report generator", () => {
     expect(out.markdown).toContain("[STEP_RETRIED]");
     expect(out.markdown).not.toContain("[SIMULATED]");
   });
+
+  it("renders SonarQube before/after deltas, budget stops, and HTML evidence parity", () => {
+    const events: LedgerEvent[] = [
+      {
+        v: 1,
+        id: "s10:shift:shift_started:1",
+        seq: 1,
+        ts: "2026-12-19T22:00:00+05:30",
+        shiftId: "s10",
+        agent: "system",
+        type: "shift_started",
+        message: "Shift started",
+      },
+      {
+        v: 1,
+        id: "s10:VP-1:pr_merged:1",
+        seq: 2,
+        ts: "2026-12-19T22:10:00+05:30",
+        shiftId: "s10",
+        agent: "shaka",
+        type: "pr_merged",
+        issueKey: "VP-1",
+        state: "MERGED",
+        message: "Merged PR #1",
+        evidence: {
+          prUrl: "https://github.com/Sourjya-Saha/marked/pull/1",
+          sonarUrl: "https://sonarcloud.io/summary/new_code?id=Sourjya-Saha_marked&pullRequest=1",
+          commitSha: "abcdef123456",
+          testsBefore: "425/425",
+          testsAfter: "425/425",
+          debtMinutes: 15,
+        },
+      },
+      {
+        v: 1,
+        id: "s10:VP-2:pr_merged:1",
+        seq: 3,
+        ts: "2026-12-19T22:15:00+05:30",
+        shiftId: "s10",
+        agent: "shaka",
+        type: "pr_merged",
+        issueKey: "VP-2",
+        state: "MERGED",
+        message: "Merged PR #2",
+        evidence: { debtMinutes: 20 },
+      },
+      {
+        v: 1,
+        id: "s10:VP-2:rollback:1",
+        seq: 4,
+        ts: "2026-12-19T22:20:00+05:30",
+        shiftId: "s10",
+        agent: "atlas",
+        type: "rollback",
+        issueKey: "VP-2",
+        state: "ROLLED_BACK",
+        message: "Reverted PR #2",
+      },
+      {
+        v: 1,
+        id: "s10:VP-1:budget_update:1",
+        seq: 5,
+        ts: "2026-12-19T22:25:00+05:30",
+        shiftId: "s10",
+        agent: "york",
+        type: "budget_update",
+        message: "Cap hit",
+        data: { stoppedReason: "USD budget exhausted (25.00 >= 25)" },
+        evidence: { costUsd: 1.25 },
+      },
+    ];
+
+    const out = generateMorningReport(events, {
+      sonarEvidence: {
+        before: {
+          projectKey: "Sourjya-Saha_marked",
+          capturedAt: "2026-12-19T22:00:00Z",
+          debtMinutes: 557,
+          bugs: 57,
+          vulnerabilities: 9,
+          codeSmells: 39,
+          securityHotspots: 0,
+          totalIssues: 105,
+        },
+        after: {
+          projectKey: "Sourjya-Saha_marked",
+          capturedAt: "2026-12-20T04:00:00Z",
+          debtMinutes: 542,
+          bugs: 56,
+          vulnerabilities: 9,
+          codeSmells: 38,
+          securityHotspots: 0,
+          totalIssues: 103,
+        },
+      },
+    });
+
+    // Only VP-1 stayed MERGED; rolled-back VP-2's 20m is excluded from net debt burned.
+    expect(out.summary.debtMinutesBurned).toBe(15);
+    expect(out.summary.failures.some((f) => f.kind === "budget_stop")).toBe(true);
+    expect(out.markdown).toContain("## SonarQube Before / After Evidence");
+    expect(out.markdown).toContain("-15m");
+    expect(out.html).toContain("Evidence Badges (Merged Fixes)");
+    expect(out.html).toContain("Satellite Sign-Off");
+    expect(out.html).toContain("SonarQube Before / After Evidence");
+    expect(out.discordMessage).toContain("105 -> 103 issues | 557m -> 542m debt");
+  });
 });

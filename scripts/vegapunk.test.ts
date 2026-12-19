@@ -1,11 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runWithWatchdog } from "@vegapunk/core";
 import { readLedger } from "@vegapunk/ledger";
-import { loadLocalEnv, runCli, runStatusCommand } from "./vegapunk.js";
+import { loadLocalEnv, runCli, runScrubCommand, runSnapshotCommand, runStatusCommand } from "./vegapunk.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, "..");
@@ -229,5 +229,72 @@ describe("scripts/vegapunk CLI", () => {
     expect(events.filter((e) => e.issueKey === "VP-101" && e.type === "pr_opened")).toHaveLength(1);
     expect(events.some((e) => e.type === "shift_ended")).toBe(true);
     expect(existsSync(join(outDir, "report.md"))).toBe(true);
+  });
+
+  it("scrubs ledger files, captures Sonar snapshots, and includes before/after evidence in report", async () => {
+    const work = makeTempDir("vp-scrub-snap-");
+    const dirtyLedger = join(work, "dirty.jsonl");
+    const cleanLedger = join(work, "clean.jsonl");
+    const beforeFile = join(work, "before.json");
+    const afterFile = join(work, "after.json");
+    const shiftDir = join(work, "shift");
+    mkdirSync(shiftDir, { recursive: true });
+
+    const fakeToken = ["ghp", "testSecretToken12345"].join("_");
+    const ev = {
+      v: 1,
+      id: "s11:VP-1:fix_produced:1",
+      seq: 1,
+      ts: "2026-12-19T21:00:00+05:30",
+      shiftId: "s11",
+      agent: "edison",
+      type: "fix_produced",
+      issueKey: "VP-1",
+      state: "FIXED_LOCAL",
+      message: `Edited ${REPO_ROOT}/src/a.ts by dev@example.com using token ${fakeToken}`,
+    };
+    writeFileSync(dirtyLedger, `${JSON.stringify(ev)}\n`, "utf8");
+    writeFileSync(join(shiftDir, "ledger.jsonl"), `${JSON.stringify(ev)}\n`, "utf8");
+
+    expect(runScrubCommand(["--in", join(work, "nope.jsonl")], work).exitCode).toBe(2);
+    const scrubRes = runScrubCommand(["--in", dirtyLedger, "--out", cleanLedger], REPO_ROOT, {
+      SONAR_TOKEN: "sonar_secret_value_abc",
+    });
+    expect(scrubRes.exitCode).toBe(0);
+    expect(scrubRes.eventsWritten).toBe(1);
+    const scrubbedText = readFileSync(cleanLedger, "utf8");
+    expect(scrubbedText).not.toContain(fakeToken);
+    expect(scrubbedText).not.toContain("dev@example.com");
+    expect(scrubbedText).not.toContain(REPO_ROOT);
+    expect(scrubbedText).toContain("[REDACTED_TOKEN]");
+
+    const makeSnapFetch = (debt: string, bugs: string) => async () =>
+      new Response(
+        JSON.stringify({
+          component: {
+            measures: [
+              { metric: "sqale_index", value: debt },
+              { metric: "bugs", value: bugs },
+              { metric: "vulnerabilities", value: "9" },
+              { metric: "code_smells", value: "39" },
+              { metric: "security_hotspots", value: "0" },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+
+    const env = { SONAR_TOKEN: "tok", TARGET_SONAR_KEY: "Sourjya-Saha_marked" };
+    await runSnapshotCommand(["--out", beforeFile], REPO_ROOT, env, makeSnapFetch("557", "57"));
+    await runSnapshotCommand(["--out", afterFile], REPO_ROOT, env, makeSnapFetch("537", "55"));
+
+    const code = await runCli(
+      ["report", "--out", shiftDir, "--before", beforeFile, "--after", afterFile],
+      REPO_ROOT
+    );
+    expect(code).toBe(0);
+    const md = readFileSync(join(shiftDir, "report.md"), "utf8");
+    expect(md).toContain("SonarQube Before / After Evidence");
+    expect(md).toContain("-20m");
   });
 });

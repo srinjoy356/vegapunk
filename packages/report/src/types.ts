@@ -15,11 +15,27 @@ export interface IssueOutcomeRow {
 }
 
 export interface FailureEntry {
-  kind: "rejected" | "rolled_back" | "crash" | "step_retried";
+  kind: "rejected" | "rolled_back" | "crash" | "step_retried" | "budget_stop";
   ts: string;
   issueKey?: string;
   eventId: string;
   message: string;
+}
+
+export interface SonarSnapshotMetrics {
+  projectKey: string;
+  capturedAt: string;
+  debtMinutes: number;
+  bugs: number;
+  vulnerabilities: number;
+  codeSmells: number;
+  securityHotspots: number;
+  totalIssues: number;
+}
+
+export interface SonarBeforeAfterEvidence {
+  before?: SonarSnapshotMetrics;
+  after?: SonarSnapshotMetrics;
 }
 
 export interface MorningReportSummary {
@@ -43,6 +59,7 @@ export interface MorningReportSummary {
 
 export interface MorningReportOptions {
   satelliteNotes?: Partial<Record<"shaka" | "edison" | "pythagoras" | "york" | "atlas" | "lilith", string>>;
+  sonarEvidence?: SonarBeforeAfterEvidence;
 }
 
 export interface MorningReportOutput {
@@ -50,4 +67,5 @@ export interface MorningReportOutput {
   markdown: string;
   html: string;
   discordMessage: string;
+  sonarEvidence?: SonarBeforeAfterEvidence;
 }

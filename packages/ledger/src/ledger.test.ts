@@ -11,6 +11,9 @@ import {
   readHeartbeat,
   readLedger,
   readLedgerWithDiagnostics,
+  scrubLedger,
+  scrubLedgerFile,
+  scrubText,
   writeHeartbeat,
 } from "./index.js";
 
@@ -191,5 +194,63 @@ describe("ledger: heartbeat", () => {
     expect(loaded?.pid).toBe(1234);
     expect(isHeartbeatStale(loaded, new Date(t0.getTime() + 5_000), 15_000)).toBe(false);
     expect(isHeartbeatStale(loaded, new Date(t0.getTime() + 20_000), 15_000)).toBe(true);
+  });
+});
+
+describe("ledger: publish scrubber", () => {
+  it("strips tokens, emails, and local paths while preserving public URLs", () => {
+    const dir = makeTempDir("vp-scrub-");
+    const dirtyPath = join(dir, "dirty.jsonl");
+    const cleanPath = join(dir, "clean.jsonl");
+
+    const fakeGhToken = ["ghp", "secretToken1234567890"].join("_");
+    const fakeNvKey = ["nvapi", "SecretKeyValue987654321"].join("-");
+    const dirtyEvent = {
+      v: 1 as const,
+      id: "s1:VP-1:fix_produced:1",
+      seq: 1,
+      ts: "2026-12-18T22:00:00+05:30",
+      shiftId: "s1",
+      agent: "edison" as const,
+      type: "fix_produced" as const,
+      issueKey: "VP-1",
+      state: "FIXED_LOCAL" as const,
+      message: `Author dev.user@example.com ran /Users/alice/work/repo/src/a.ts with ${fakeGhToken} and Bearer mySecretBearer999`,
+      data: {
+        worktree: "C:\\Users\\alice\\wt\\VP-1",
+        apiKey: fakeNvKey,
+        custom: "my-custom-secret-value",
+      },
+      evidence: {
+        prUrl: "https://github.com/Sourjya-Saha/marked/pull/12",
+      },
+    };
+
+    writeFileSync(dirtyPath, `${JSON.stringify(dirtyEvent)}\n`, "utf8");
+    const res = scrubLedgerFile(dirtyPath, cleanPath, {
+      extraLocalPaths: ["/custom/workspace/root"],
+      extraSecrets: ["my-custom-secret-value"],
+    });
+    expect(res.eventsWritten).toBe(1);
+    expect(res.changedCount).toBe(1);
+
+    const [cleaned] = readLedger(cleanPath);
+    const serialized = JSON.stringify(cleaned);
+    expect(serialized).not.toContain("dev.user@example.com");
+    expect(serialized).not.toContain("/Users/alice");
+    expect(serialized).not.toContain("C:\\Users\\alice");
+    expect(serialized).not.toContain(fakeGhToken);
+    expect(serialized).not.toContain("mySecretBearer999");
+    expect(serialized).not.toContain(fakeNvKey);
+    expect(serialized).not.toContain("my-custom-secret-value");
+    expect(serialized).toContain("[REDACTED_EMAIL]");
+    expect(serialized).toContain("[REDACTED_TOKEN]");
+    expect(serialized).toContain("[LOCAL_PATH]");
+    expect(cleaned?.evidence?.prUrl).toBe("https://github.com/Sourjya-Saha/marked/pull/12");
+
+    expect(scrubText("path /custom/workspace/root/x.ts", { extraLocalPaths: ["/custom/workspace/root"] })).toBe(
+      "path [LOCAL_PATH]/x.ts"
+    );
+    expect(scrubLedger([dirtyEvent])).toHaveLength(1);
   });
 });

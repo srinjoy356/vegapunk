@@ -6,6 +6,7 @@ import {
   VegapunkDaemon,
   YorkGovernor,
   explainDecisionWithShaka,
+  generateSatelliteNotesWithOmega,
   runWithWatchdog,
   selectBatch,
 } from "@vegapunk/core";
@@ -19,8 +20,13 @@ import {
   resolveSonarPollerConfig,
   type FetchLike,
 } from "@vegapunk/gates";
-import { readLedger } from "@vegapunk/ledger";
-import { generateMorningReport } from "@vegapunk/report";
+import { readLedger, scrubLedgerFile } from "@vegapunk/ledger";
+import {
+  buildReportSummary,
+  generateMorningReport,
+  type SonarBeforeAfterEvidence,
+  type SonarSnapshotMetrics,
+} from "@vegapunk/report";
 import { createShowcaseFakePorts } from "@vegapunk/testing";
 
 export function getArg(args: readonly string[], flag: string): string | undefined {
@@ -69,10 +75,41 @@ export function loadPolicyFile(repoRoot: string) {
   return parsePolicy(JSON.parse(readFileSync(policyPath, "utf8")));
 }
 
-export function writeMorningReportFiles(shiftDir: string): string[] {
+function loadSnapshotJson(pathArg: string | undefined): SonarSnapshotMetrics | undefined {
+  if (!pathArg || !existsSync(pathArg)) {
+    return undefined;
+  }
+  return JSON.parse(readFileSync(pathArg, "utf8")) as SonarSnapshotMetrics;
+}
+
+export async function writeMorningReportFiles(
+  shiftDir: string,
+  options: {
+    beforePath?: string;
+    afterPath?: string;
+    withOmegaNotes?: boolean;
+  } = {}
+): Promise<string[]> {
   const ledgerPath = join(shiftDir, "ledger.jsonl");
   const events = readLedger(ledgerPath);
-  const report = generateMorningReport(events);
+  const before = loadSnapshotJson(options.beforePath);
+  const after = loadSnapshotJson(options.afterPath);
+  const sonarEvidence: SonarBeforeAfterEvidence | undefined =
+    before || after ? { ...(before ? { before } : {}), ...(after ? { after } : {}) } : undefined;
+
+  let satelliteNotes: Awaited<ReturnType<typeof generateSatelliteNotesWithOmega>> | undefined;
+  if (options.withOmegaNotes && process.env.NVIDIA_API_KEY) {
+    const summary = buildReportSummary(events);
+    satelliteNotes = await generateSatelliteNotesWithOmega(summary, {
+      apiKey: process.env.NVIDIA_API_KEY,
+      model: process.env.OMEGA_MODEL?.replace(/^nvidia:/, ""),
+    });
+  }
+
+  const report = generateMorningReport(events, {
+    ...(sonarEvidence ? { sonarEvidence } : {}),
+    ...(satelliteNotes ? { satelliteNotes } : {}),
+  });
   const mdPath = join(shiftDir, "report.md");
   const htmlPath = join(shiftDir, "report.html");
   const discordPath = join(shiftDir, "discord.txt");
@@ -129,7 +166,7 @@ export async function runFakeShiftCommand(
     shakaExplainer: ({ issue, gateResults, decision }) =>
       explainDecisionWithShaka({ issue, gateResults, decision }),
     onShiftEnd: async (summary) => {
-      generatedReports = writeMorningReportFiles(summary.shiftDir);
+      generatedReports = await writeMorningReportFiles(summary.shiftDir);
       return { reportPaths: generatedReports };
     },
   });
@@ -196,10 +233,10 @@ export async function runStatusCommand(
   return { exitCode: 0, summary };
 }
 
-export function runReportCommand(
+export async function runReportCommand(
   args: readonly string[],
   repoRoot: string = process.cwd()
-): { exitCode: number; reportPaths?: string[] } {
+): Promise<{ exitCode: number; reportPaths?: string[] }> {
   const shiftId = getArg(args, "--shift-id") ?? "fake-s01";
   const shiftDir = resolve(repoRoot, getArg(args, "--out") ?? join("runs", shiftId));
   const ledgerPath = join(shiftDir, "ledger.jsonl");
@@ -207,9 +244,68 @@ export function runReportCommand(
     console.error(`Ledger not found at ${ledgerPath}`);
     return { exitCode: 2 };
   }
-  const reportPaths = writeMorningReportFiles(shiftDir);
+  const beforeArg = getArg(args, "--before");
+  const afterArg = getArg(args, "--after");
+  const reportPaths = await writeMorningReportFiles(shiftDir, {
+    ...(beforeArg ? { beforePath: resolve(repoRoot, beforeArg) } : {}),
+    ...(afterArg ? { afterPath: resolve(repoRoot, afterArg) } : {}),
+    withOmegaNotes: args.includes("--llm"),
+  });
   console.log(JSON.stringify({ shiftId, shiftDir, reportPaths }, null, 2));
   return { exitCode: 0, reportPaths };
+}
+
+export function runScrubCommand(
+  args: readonly string[],
+  repoRoot: string = process.cwd(),
+  env: Readonly<Record<string, string | undefined>> = process.env
+): { exitCode: number; eventsWritten?: number; outPath?: string } {
+  const shiftId = getArg(args, "--shift-id") ?? "fake-s01";
+  const inPath = resolve(
+    repoRoot,
+    getArg(args, "--in") ?? join("runs", shiftId, "ledger.jsonl")
+  );
+  if (!existsSync(inPath)) {
+    console.error(`Ledger not found at ${inPath}`);
+    return { exitCode: 2 };
+  }
+  const outPath = resolve(
+    repoRoot,
+    getArg(args, "--out") ?? join("runs", shiftId, "ledger.scrubbed.jsonl")
+  );
+  const extraSecrets = [
+    env.SONAR_TOKEN,
+    env.TARGET_GITHUB_TOKEN,
+    env.GITHUB_TOKEN,
+    env.NVIDIA_API_KEY,
+    env.TIRION_VORTEX_TOKEN,
+  ].filter((v): v is string => typeof v === "string" && v.length >= 6);
+
+  const res = scrubLedgerFile(inPath, outPath, {
+    extraLocalPaths: [repoRoot],
+    extraSecrets,
+  });
+  console.log(JSON.stringify({ action: "scrub", inPath, outPath, ...res }, null, 2));
+  return { exitCode: 0, eventsWritten: res.eventsWritten, outPath };
+}
+
+export async function runSnapshotCommand(
+  args: readonly string[],
+  repoRoot: string = process.cwd(),
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  fetchImpl?: FetchLike
+): Promise<{ exitCode: number; snapshot?: SonarSnapshotMetrics }> {
+  const sonarConfig = loadSonarConfigFromEnv(env);
+  const quality = new SonarQualityAdapter({ config: sonarConfig, fetchImpl });
+  const snapshot = await quality.getProjectSnapshot();
+  const outArg = getArg(args, "--out");
+  if (outArg) {
+    const outPath = resolve(repoRoot, outArg);
+    mkdirSync(resolve(outPath, ".."), { recursive: true });
+    writeFileSync(outPath, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
+  }
+  console.log(JSON.stringify(snapshot, null, 2));
+  return { exitCode: 0, snapshot };
 }
 
 export function runKillSwitchCommand(
@@ -243,7 +339,15 @@ export async function runCli(
   }
 
   if (cmd === "report") {
-    return runReportCommand(args.slice(1), repoRoot).exitCode;
+    return (await runReportCommand(args.slice(1), repoRoot)).exitCode;
+  }
+
+  if (cmd === "scrub") {
+    return runScrubCommand(args.slice(1), repoRoot, process.env).exitCode;
+  }
+
+  if (cmd === "snapshot") {
+    return (await runSnapshotCommand(args.slice(1), repoRoot, process.env)).exitCode;
   }
 
   if (cmd === "kill-switch") {
@@ -275,7 +379,7 @@ export async function runCli(
   }
 
   console.error(
-    "Usage: pnpm vegapunk <shift --fake | status | report | kill-switch | watchdog> [options]"
+    "Usage: pnpm vegapunk <shift --fake | status | snapshot | scrub | report | kill-switch | watchdog> [options]"
   );
   return 2;
 }

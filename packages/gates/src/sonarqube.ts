@@ -271,10 +271,12 @@ export class SonarApiClient {
     );
   }
 
-  async getProjectMetricNumber(metricKey: string): Promise<number> {
+  async getProjectMetrics(
+    metricKeys: readonly string[]
+  ): Promise<Record<string, number>> {
     const url = new URL(`${this.config.baseUrl}/api/measures/component`);
     url.searchParams.set("component", this.config.projectKey);
-    url.searchParams.set("metricKeys", metricKey);
+    url.searchParams.set("metricKeys", metricKeys.join(","));
 
     const { data } = await requestJson<RawMeasuresResponse>({
       adapter: "SonarQube",
@@ -296,28 +298,48 @@ export class SonarApiClient {
       );
     }
 
-    const match = data.component.measures.find(
-      (m) => isRecord(m) && m.metric === metricKey
-    );
-    if (!match) {
-      return 0;
-    }
-    if (!isRecord(match) || typeof match.value !== "string") {
-      throw new AdapterParseError(
-        "SonarQube",
-        `Measure '${metricKey}' is missing a string 'value' field.`
+    const result: Record<string, number> = {};
+    for (const metricKey of metricKeys) {
+      const match = data.component.measures.find(
+        (m) => isRecord(m) && m.metric === metricKey
       );
+      if (!match) {
+        result[metricKey] = 0;
+        continue;
+      }
+      if (!isRecord(match) || typeof match.value !== "string") {
+        throw new AdapterParseError(
+          "SonarQube",
+          `Measure '${metricKey}' is missing a string 'value' field.`
+        );
+      }
+      const numeric = Number(match.value);
+      if (!Number.isFinite(numeric)) {
+        throw new AdapterParseError(
+          "SonarQube",
+          `Measure '${metricKey}' value '${match.value}' is not a finite number.`
+        );
+      }
+      result[metricKey] = numeric;
     }
-
-    const numeric = Number(match.value);
-    if (!Number.isFinite(numeric)) {
-      throw new AdapterParseError(
-        "SonarQube",
-        `Measure '${metricKey}' value '${match.value}' is not a finite number.`
-      );
-    }
-    return numeric;
+    return result;
   }
+
+  async getProjectMetricNumber(metricKey: string): Promise<number> {
+    const metrics = await this.getProjectMetrics([metricKey]);
+    return metrics[metricKey] ?? 0;
+  }
+}
+
+export interface SonarProjectSnapshot {
+  projectKey: string;
+  capturedAt: string;
+  debtMinutes: number;
+  bugs: number;
+  vulnerabilities: number;
+  codeSmells: number;
+  securityHotspots: number;
+  totalIssues: number;
 }
 
 /** Real IssueSourcePort adapter backed by SonarQube `/api/issues/search`. */
@@ -396,5 +418,31 @@ export class SonarQualityAdapter implements QualityPort {
 
   async projectDebtMinutes(): Promise<number> {
     return this.client.getProjectMetricNumber("sqale_index");
+  }
+
+  /** Captures SonarQube project issue counts and tech-debt minutes for before/after reporting. */
+  async getProjectSnapshot(now: Date = new Date()): Promise<SonarProjectSnapshot> {
+    const metrics = await this.client.getProjectMetrics([
+      "sqale_index",
+      "bugs",
+      "vulnerabilities",
+      "code_smells",
+      "security_hotspots",
+    ]);
+    const bugs = metrics.bugs ?? 0;
+    const vulnerabilities = metrics.vulnerabilities ?? 0;
+    const codeSmells = metrics.code_smells ?? 0;
+    const securityHotspots = metrics.security_hotspots ?? 0;
+
+    return {
+      projectKey: this.client.projectKey,
+      capturedAt: now.toISOString(),
+      debtMinutes: metrics.sqale_index ?? 0,
+      bugs,
+      vulnerabilities,
+      codeSmells,
+      securityHotspots,
+      totalIssues: bugs + vulnerabilities + codeSmells + securityHotspots,
+    };
   }
 }

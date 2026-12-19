@@ -19,6 +19,7 @@ import {
   buildTirionPrompt,
   explainDecisionWithShaka,
   formatPrBody,
+  generateSatelliteNotesWithOmega,
   parseTirionResultJson,
   releasePidLock,
   runWithWatchdog,
@@ -183,6 +184,51 @@ describe("core: Shaka triage & PR formatting", () => {
     });
     expect(safeFallback).toContain("A1");
     expect(safeFallback).toContain("1/1 gates passed");
+  });
+
+  it("generates Omega satellite flavor lines with tools:[] and safely ignores malformed output", async () => {
+    const stats = {
+      shiftId: "s-quip",
+      attempted: 4,
+      merged: 3,
+      needsHuman: 1,
+      rejected: 0,
+      rolledBack: 0,
+      crashes: 1,
+      debtMinutesBurned: 30,
+      costUsd: 0.12,
+    };
+
+    expect(await generateSatelliteNotesWithOmega(stats)).toEqual({});
+    // echoModel echoes prompt text which may contain JSON — ensure non-JSON provider returns {}
+    expect(
+      await generateSatelliteNotesWithOmega(stats, {
+        provider: {
+          ...echoModel("non-json"),
+          async generate() {
+            return {
+              content: "plain text without braces",
+            };
+          },
+        },
+      })
+    ).toEqual({});
+
+    const validNotes = await generateSatelliteNotesWithOmega(stats, {
+      provider: {
+        ...echoModel("json-notes"),
+        async generate() {
+          return {
+            content: JSON.stringify({
+              shaka: "3/4 merged cleanly under deterministic gates.",
+              york: "Spent $0.12 clearing 30m debt.",
+            }),
+          };
+        },
+      },
+    });
+    expect(validNotes.shaka).toContain("3/4 merged");
+    expect(validNotes.york).toContain("$0.12");
   });
 });
 

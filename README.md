@@ -15,6 +15,17 @@ Built for the [WeMakeDevs Night Shift Hackathon](https://www.wemakedevs.org/hack
 - **Atlas** (`packages/core`, `packages/gates`): Post-merge patrol on `main` that opens an idempotent revert PR if `main` turns red.
 - **Punk Records** (`packages/ledger`): Append-only JSONL ledger + human-readable `night-shift.log` + atomic `.vegapunk/heartbeat.json`.
 
+```mermaid
+flowchart LR
+  Sonar["SonarQube Cloud"] -->|"IssueSource / Quality"| Daemon["Shift Daemon (Omega)"]
+  Daemon -->|"LocalSandbox (model key only)"| Tirion["Tirion CLI (Edison)"]
+  Daemon -->|"No-network Docker tests"| Docker["Test Container (Pythagoras)"]
+  Daemon -->|"Pure decide()"| GitHub["Target Fork (ScmPort)"]
+  Daemon -->|"Append-only JSONL"| Ledger["Punk Records (ledger.jsonl)"]
+  Ledger -->|"Read-only fold"| City["Egghead City UI"]
+  Ledger -->|"Deterministic + before/after"| Report["Morning Report + Discord"]
+```
+
 ### Monorepo Layout
 
 ```text
@@ -62,8 +73,10 @@ pnpm vegapunk status --limit 5
 # Run shift --fake under the auto-restart watchdog (Gate G1 crash recovery preserves state across restarts)
 VEGAPUNK_CRASH_AT=commit_push:before VEGAPUNK_CRASH_ISSUE=VP-101 pnpm vegapunk watchdog shift --fake --clean
 
-# Regenerate morning report or trigger York emergency stop on an active shift
-pnpm vegapunk report --shift-id fake-s01
+# Regenerate morning report (optionally with Sonar before/after snapshots & Omega satellite voice) or trigger emergency stop
+pnpm vegapunk snapshot --out runs/fake-s01/sonar-before.json
+pnpm vegapunk scrub --in runs/fake-s01/ledger.jsonl --out runs/fake-s01/ledger.scrubbed.jsonl
+pnpm vegapunk report --shift-id fake-s01 --before runs/fake-s01/sonar-before.json --after runs/fake-s01/sonar-after.json
 pnpm vegapunk kill-switch --shift-id fake-s01 --reason "Manual stop"
 ```
 
