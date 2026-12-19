@@ -528,6 +528,8 @@ describe("scripts/vegapunk CLI", () => {
     expect(md).toContain("105");
     expect(md).toContain("104");
     expect(md).toContain("-5m");
+    const scrubbedEvents = readLedger(join(work, "out", "ledger.scrubbed.jsonl"));
+    expect(scrubbedEvents.some((e) => e.agent === "lilith" && e.type === "gate_result")).toBe(true);
 
     // Verify issueKeyFilter fallback when getIssue returns null + --no-auto-merge + default shiftId
     let listCalled = 0;

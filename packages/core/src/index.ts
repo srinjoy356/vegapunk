@@ -2,6 +2,7 @@ export * from "./checkpoint.js";
 export * from "./pid-lock.js";
 export * from "./york.js";
 export * from "./shaka.js";
+export * from "./lilith.js";
 export * from "./crash-hook.js";
 export * from "./tirion-fixer.js";
 export * from "./issue-workflow.js";

@@ -720,7 +720,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         ledger.append({
           subject: `${issue.key}:${g.gateId}`,
           attempt,
-          agent: "pythagoras",
+          agent: g.gateId === "adversarial_check" ? "lilith" : "pythagoras",
           type: "gate_result",
           issueKey: issue.key,
           message: `Gate ${g.gateId}: ${g.status} (${g.reason})`,

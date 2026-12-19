@@ -51,6 +51,77 @@ export function buildDeterministicDecisionRationale(
   return `Shaka disposition for ${issue.key} (${issue.severity} ${issue.type}): ${decision.decision} (${passedCount}/${gateResults.length} gates passed) — ${decision.reasons.join("; ")}.`;
 }
 
+export interface OmegaPromptOptions {
+  id: string;
+  workflowId: string;
+  workflowName: string;
+  agentId: string;
+  agentName: string;
+  instructions: string;
+  prompt: string;
+  provider?: ModelProvider;
+  apiKey?: string;
+  model?: string;
+  baseUrl?: string;
+  timeoutMs?: number;
+  temperature?: number;
+}
+
+/**
+ * Runs a read-only Omega `agentStep` with an explicit empty tool allowlist (`tools: []`).
+ * Returns trimmed output or `null` when unconfigured or on transient provider error.
+ */
+export async function runReadOnlyOmegaPrompt(
+  options: OmegaPromptOptions
+): Promise<string | null> {
+  const provider = resolveOmegaProvider({
+    id: options.id,
+    provider: options.provider,
+    apiKey: options.apiKey,
+    model: options.model,
+    baseUrl: options.baseUrl,
+    timeoutMs: options.timeoutMs,
+  });
+  if (!provider) {
+    return null;
+  }
+
+  try {
+    const spec: AgentSpec = {
+      id: options.agentId,
+      name: options.agentName,
+      model: provider.id,
+      instructions: options.instructions,
+      // Explicitly zero tools: read-only reasoning agent, never executes SCM/filesystem tools.
+      tools: [],
+      temperature: options.temperature ?? 0.2,
+    };
+
+    const wf = defineWorkflow({
+      id: options.workflowId,
+      name: options.workflowName,
+      steps: [
+        inputStep(),
+        agentStep("step", spec, { inline: true }),
+        outputStep("final", { inputFrom: "nodes.step.content" }),
+      ],
+    }).workflow;
+
+    const runner = new AgentWorkflowRunner({
+      runtime: new OmegaRuntime({
+        tools: new ToolRegistry(),
+        providers: new ProviderRegistry().register(provider),
+      }),
+      agents: [spec],
+    });
+    const result = await runner.run(wf, { input: options.prompt });
+    const text = typeof result.output === "string" ? result.output.trim() : "";
+    return text.length > 0 ? text : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Uses an Omega `agentStep` with an explicit empty tool allowlist (`tools: []`)
  * so Shaka can write a human-readable PR rationale without ever holding merge/push/PR tools.
@@ -65,67 +136,31 @@ export async function explainDecisionWithShaka(
     options.decision
   );
 
-  let provider = options.provider;
-  if (!provider && options.apiKey) {
-    provider = chatCompletionsModel({
-      id: "shaka-nvidia",
-      baseUrl: options.baseUrl ?? "https://integrate.api.nvidia.com/v1",
-      model:
-        options.model ?? "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-      apiKey: options.apiKey,
-      timeoutMs: options.timeoutMs ?? 15_000,
-    });
-  }
+  const promptText = [
+    `Issue: ${options.issue.key} (${options.issue.rule}, ${options.issue.type}, ${options.issue.severity}) in ${options.issue.file}`,
+    `Message: ${options.issue.message}`,
+    `Fixed Decision: ${options.decision.decision}`,
+    `Reasons: ${options.decision.reasons.join("; ")}`,
+    "Gates:",
+    ...options.gateResults.map((g) => `- ${g.gateId}: ${g.status} (${g.reason})`),
+  ].join("\n");
 
-  if (!provider) {
-    return fallback;
-  }
-
-  try {
-    const shakaAgent: AgentSpec = {
-      id: "shaka-explainer",
-      name: "Shaka",
-      model: provider.id,
-      instructions: SHAKA_SYSTEM_PROMPT,
-      // Explicitly zero tools: LLM may explain the disposition, never execute SCM/merge actions.
-      tools: [],
-      temperature: 0.2,
-    };
-
-    const promptText = [
-      `Issue: ${options.issue.key} (${options.issue.rule}, ${options.issue.type}, ${options.issue.severity}) in ${options.issue.file}`,
-      `Message: ${options.issue.message}`,
-      `Fixed Decision: ${options.decision.decision}`,
-      `Reasons: ${options.decision.reasons.join("; ")}`,
-      "Gates:",
-      ...options.gateResults.map((g) => `- ${g.gateId}: ${g.status} (${g.reason})`),
-    ].join("\n");
-
-    const wf = defineWorkflow({
-      id: "vegapunk-shaka-explain-v1",
-      name: "Shaka Decision Rationale",
-      steps: [
-        inputStep(),
-        agentStep("explain", shakaAgent, { inline: true }),
-        outputStep("final", { inputFrom: "nodes.explain.content" }),
-      ],
-    }).workflow;
-
-    const providers = new ProviderRegistry().register(provider);
-    const runtime = new OmegaRuntime({
-      tools: new ToolRegistry(),
-      providers,
-    });
-    const runner = new AgentWorkflowRunner({
-      runtime,
-      agents: [shakaAgent],
-    });
-    const result = await runner.run(wf, { input: promptText });
-    const text = typeof result.output === "string" ? result.output.trim() : "";
-    return text.length > 0 ? text : fallback;
-  } catch {
-    return fallback;
-  }
+  const text = await runReadOnlyOmegaPrompt({
+    id: "shaka-nvidia",
+    workflowId: "vegapunk-shaka-explain-v1",
+    workflowName: "Shaka Decision Rationale",
+    agentId: "shaka-explainer",
+    agentName: "Shaka",
+    instructions: SHAKA_SYSTEM_PROMPT,
+    prompt: promptText,
+    provider: options.provider,
+    apiKey: options.apiKey,
+    model: options.model,
+    baseUrl: options.baseUrl,
+    timeoutMs: options.timeoutMs,
+    temperature: 0.2,
+  });
+  return text ?? fallback;
 }
 
 export type SatelliteKey = "shaka" | "edison" | "pythagoras" | "york" | "atlas" | "lilith";
@@ -179,42 +214,27 @@ export async function generateSatelliteNotesWithOmega(
     timeoutMs?: number;
   } = {}
 ): Promise<Partial<Record<SatelliteKey, string>>> {
-  const provider = resolveOmegaProvider({ id: "shaka-quips", ...options });
-  if (!provider) {
+  const raw = await runReadOnlyOmegaPrompt({
+    id: "shaka-quips",
+    workflowId: "vegapunk-satellite-quips-v1",
+    workflowName: "Morning Report Satellite Quips",
+    agentId: "vegapunk-report-voice",
+    agentName: "Vegapunk Satellites",
+    instructions:
+      'Return ONLY a compact JSON object with optional string keys "shaka","edison","pythagoras","york","atlas","lilith", each one crisp sentence referencing only the provided numbers without inventing any file paths or facts.',
+    prompt: JSON.stringify(stats),
+    provider: options.provider,
+    apiKey: options.apiKey,
+    model: options.model,
+    baseUrl: options.baseUrl,
+    timeoutMs: options.timeoutMs,
+    temperature: 0.3,
+  });
+  if (!raw) {
     return {};
   }
 
   try {
-    const agentSpec: AgentSpec = {
-      id: "vegapunk-report-voice",
-      name: "Vegapunk Satellites",
-      model: provider.id,
-      instructions:
-        'Return ONLY a compact JSON object with optional string keys "shaka","edison","pythagoras","york","atlas","lilith", each one crisp sentence referencing only the provided numbers without inventing any file paths or facts.',
-      tools: [],
-      temperature: 0.3,
-    };
-
-    const wf = defineWorkflow({
-      id: "vegapunk-satellite-quips-v1",
-      name: "Morning Report Satellite Quips",
-      steps: [
-        inputStep(),
-        agentStep("quip", agentSpec, { inline: true }),
-        outputStep("final", { inputFrom: "nodes.quip.content" }),
-      ],
-    }).workflow;
-
-    const runner = new AgentWorkflowRunner({
-      runtime: new OmegaRuntime({
-        tools: new ToolRegistry(),
-        providers: new ProviderRegistry().register(provider),
-      }),
-      agents: [agentSpec],
-    });
-    const prompt = JSON.stringify(stats);
-    const res = await runner.run(wf, { input: prompt });
-    const raw = typeof res.output === "string" ? res.output.trim() : "";
     const jsonStart = raw.indexOf("{");
     const jsonEnd = raw.lastIndexOf("}");
     if (jsonStart === -1 || jsonEnd <= jsonStart) {

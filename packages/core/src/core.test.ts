@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,16 +12,19 @@ import {
 import { readHeartbeat, readLedger } from "@vegapunk/ledger";
 import { createFakePorts, createShowcaseFakePorts } from "@vegapunk/testing";
 import {
+  LilithAdversarialGate,
   LockHeldError,
   TirionFixerAdapter,
   VegapunkDaemon,
   YorkGovernor,
   acquirePidLock,
+  auditDiffDeterministically,
   buildTirionPrompt,
   explainDecisionWithShaka,
   formatPrBody,
   generateSatelliteNotesWithOmega,
   parseTirionResultJson,
+  readWorktreeUnifiedDiff,
   releasePidLock,
   runWithWatchdog,
   selectBatch,
@@ -855,5 +859,137 @@ describe("core: VegapunkDaemon graceful stop & shaka rationale", () => {
     const summary = await daemon.run();
     expect(summary.outcomes[0]?.finalState).toBe("NEEDS_HUMAN");
     expect(ports.scm.snapshot().labels[101]).toContain("needs-human");
+  });
+});
+
+describe("core: LilithAdversarialGate (adversarial_check)", () => {
+  const sampleIssue: SonarIssue = {
+    key: "LIL-1",
+    rule: "ts:S2310",
+    type: "CODE_SMELL",
+    severity: "MAJOR",
+    file: "src/helpers.ts",
+    line: 42,
+    message: "Remove loop counter assignment",
+    effortMinutes: 5,
+  };
+
+  it("blocks suppressed checks, skipped tests, eval, and leaked tokens deterministically", async () => {
+    const dirtyDiff = [
+      "+++ b/src/helpers.ts",
+      "+// eslint-disable-next-line",
+      "+// NOSONAR",
+      "+it.skip('broken test', () => {});",
+      `+const tok = "${["ghp", "1234567890abcdef"].join("_")}";`,
+      "+eval('1+1');",
+    ].join("\n");
+
+    const audit = auditDiffDeterministically(dirtyDiff);
+    expect(audit.ok).toBe(false);
+    expect(audit.findings.length).toBeGreaterThanOrEqual(4);
+
+    const gate = new LilithAdversarialGate({ diffOverride: dirtyDiff });
+    const res = await gate.run({
+      issue: sampleIssue,
+      worktree: "/nonexistent",
+      policy: TEST_POLICY,
+    });
+    expect(res.gateId).toBe("adversarial_check");
+    expect(res.status).toBe("fail");
+  });
+
+  it("reads uncommitted & committed diffs from real git worktrees and handles Omega verdicts", async () => {
+    const wt = makeTempDir("vp-lilith-wt-");
+    writeFileSync(join(wt, "a.ts"), "export const v = 1;\n", "utf8");
+    execFileSync("git", ["init", "-q"], { cwd: wt });
+    execFileSync("git", ["config", "user.email", "ci@example.com"], { cwd: wt });
+    execFileSync("git", ["config", "user.name", "CI"], { cwd: wt });
+    execFileSync("git", ["add", "-A"], { cwd: wt });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: wt });
+
+    // 1. Uncommitted diff
+    writeFileSync(join(wt, "a.ts"), "export const v = 2;\n", "utf8");
+    const uncommitted = await readWorktreeUnifiedDiff(wt);
+    expect(uncommitted.inspected).toBe(true);
+    expect(uncommitted.diff).toContain("+export const v = 2;");
+
+    // 2. Committed HEAD~1..HEAD diff
+    execFileSync("git", ["add", "-A"], { cwd: wt });
+    execFileSync("git", ["commit", "-q", "-m", "fix"], { cwd: wt });
+    const committed = await readWorktreeUnifiedDiff(wt);
+    expect(committed.inspected).toBe(true);
+    expect(committed.diff).toContain("+export const v = 2;");
+
+    // 3. Omega PASS, BLOCK, UNSURE, and malformed fallback
+    const makeLilithProvider = (id: string, content: string) => ({
+      ...echoModel(id),
+      async generate() {
+        return { content };
+      },
+    });
+
+    const passGate = new LilithAdversarialGate({
+      provider: makeLilithProvider(
+        "lilith-pass",
+        JSON.stringify({ verdict: "PASS", risks: [], summary: "Bounds preserved" })
+      ),
+    });
+    const passRes = await passGate.run({ issue: sampleIssue, worktree: wt, policy: TEST_POLICY });
+    expect(passRes.status).toBe("pass");
+    expect(passRes.evidence.llmReviewed).toBe(true);
+
+    const blockGate = new LilithAdversarialGate({
+      provider: makeLilithProvider(
+        "lilith-block",
+        JSON.stringify({ verdict: "BLOCK", risks: ["Off-by-one loop exit"], summary: "Skips final char" })
+      ),
+    });
+    const blockRes = await blockGate.run({ issue: sampleIssue, worktree: wt, policy: TEST_POLICY });
+    expect(blockRes.status).toBe("fail");
+
+    const unsureGate = new LilithAdversarialGate({
+      provider: makeLilithProvider(
+        "lilith-unsure",
+        JSON.stringify({ verdict: "UNSURE", risks: ["Null input edge case"], summary: "Needs check" })
+      ),
+    });
+    const unsureRes = await unsureGate.run({ issue: sampleIssue, worktree: wt, policy: TEST_POLICY });
+    expect(unsureRes.status).toBe("inconclusive");
+
+    const badJsonGate = new LilithAdversarialGate({
+      provider: makeLilithProvider("lilith-bad", "not-json"),
+    });
+    const fallbackRes = await badJsonGate.run({ issue: sampleIssue, worktree: wt, policy: TEST_POLICY });
+    expect(fallbackRes.status).toBe("pass");
+    expect(fallbackRes.evidence.llmReviewed).toBe(false);
+  });
+
+  it("emits agent='lilith' ledger events when wired as extraGate in workflow", async () => {
+    const dir = makeTempDir("vp-lilith-wf-");
+    const ports = createFakePorts([sampleIssue]);
+    const daemon = new VegapunkDaemon({
+      shiftId: "lilith-live",
+      shiftDir: join(dir, "shift"),
+      stateDir: join(dir, "state"),
+      policy: { ...TEST_POLICY, concurrency: 1 },
+      ports,
+      synthetic: true,
+      extraGates: [new LilithAdversarialGate()],
+      heartbeatIntervalMs: 0,
+      patrolTicks: 0,
+    });
+
+    const summary = await daemon.run();
+    expect(summary.outcomes[0]?.finalState).toBe("MERGED");
+    const events = readLedger(join(dir, "shift", "ledger.jsonl"));
+    expect(
+      events.some(
+        (e) =>
+          e.agent === "lilith" &&
+          e.type === "gate_result" &&
+          e.data?.gate &&
+          (e.data.gate as { gateId?: string }).gateId === "adversarial_check"
+      )
+    ).toBe(true);
   });
 });

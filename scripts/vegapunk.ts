@@ -9,6 +9,7 @@ import {
   type SonarIssue,
 } from "@vegapunk/contract";
 import {
+  LilithAdversarialGate,
   TirionFixerAdapter,
   VegapunkDaemon,
   YorkGovernor,
@@ -260,6 +261,7 @@ export async function runFakeShiftCommand(
     policy: { ...policy, concurrency: 1 },
     ports,
     synthetic: true,
+    extraGates: [new LilithAdversarialGate()],
     gatePollIntervalMs: 10,
     heartbeatIntervalMs: 0,
     patrolTicks: 1,
@@ -438,6 +440,12 @@ export async function runRealShiftCommand(
         ports,
         synthetic: false,
         localScopeGate: new ScopeOkGate(),
+        extraGates: [
+          new LilithAdversarialGate({
+            apiKey: env.NVIDIA_API_KEY,
+            model: env.OMEGA_MODEL?.replace(/^nvidia:/, ""),
+          }),
+        ],
         gatePollIntervalMs: pollerConfig.pollIntervalMs,
         gatePollMaxAttempts: pollerConfig.maxAttempts,
         heartbeatIntervalMs: 5_000,
