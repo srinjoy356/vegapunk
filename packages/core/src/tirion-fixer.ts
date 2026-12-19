@@ -35,6 +35,10 @@ export interface TirionFixerOptions {
   baseArgs?: readonly string[];
   timeoutMs?: number;
   supervisorId?: string;
+  /** Optional Tirion Build model slug passed via `--build-base-model`. */
+  model?: string;
+  /** Optional Tirion provider profile passed via `--build-provider-profile`. */
+  providerProfile?: string;
   /** Optional model-provider-only env vars; GitHub/Sonar tokens are never forwarded. */
   modelEnv?: Record<string, string>;
   /** Estimated USD per 1M input/output tokens when provider returns null micros. */
@@ -45,21 +49,33 @@ const DEFAULT_TIRION_TIMEOUT_MS = 900_000;
 const FIXED_SUPERVISOR_ID = "vegapunk-edison";
 
 /** Builds the headless prompt handed to Tirion for a single SonarQube issue. */
-export function buildTirionPrompt(issue: SonarIssue, attempt: number): string {
+export function buildTirionPrompt(
+  issue: SonarIssue,
+  attempt: number,
+  worktree?: string
+): string {
   const linePart = issue.line ? `:${issue.line}` : "";
+  const targetPath = worktree ? join(worktree, issue.file) : issue.file;
   return [
-    `Fix SonarQube issue ${issue.key} (attempt ${attempt}) in this repository worktree.`,
+    `Fix SonarQube issue ${issue.key} (attempt ${attempt}) cleanly while preserving exact runtime behavior.`,
+    ...(worktree
+      ? [
+          `Worktree path (CRITICAL: read and edit ONLY files inside this directory; NEVER touch target-repo): ${worktree}`,
+        ]
+      : []),
     `Rule: ${issue.rule}`,
     `Type: ${issue.type}`,
     `Severity: ${issue.severity}`,
-    `Target file: ${issue.file}${linePart}`,
+    `Target file: ${targetPath}${linePart}`,
     `Message: ${issue.message}`,
     "",
     "Constraints:",
-    "- Keep changes minimal, scoped to the issue and directly related tests.",
-    "- Run the relevant unit tests to confirm your fix passes.",
+    "- Keep changes minimal, scoped to the issue and directly related tests, and preserve exact semantics (do NOT break loop indexing or edge cases).",
+    "- Read and edit ONLY the target file path inside the worktree above.",
+    "- Do NOT run npm, pnpm, node, tsc, build, lint, or test commands in this bare worktree (dependencies are not installed locally; Vegapunk's isolated Docker runner executes the full build, lint, types, and test suite automatically right after you finish).",
+    "- Read the surrounding function carefully, apply the minimal behavior-preserving edit, re-read the edited lines to confirm correctness, and stop.",
     "- Do not commit, push, or modify unrelated files or secrets.",
-    "- Summarize what you changed and which tests ran.",
+    "- Summarize the exact change made and the exact file path edited.",
   ].join("\n");
 }
 
@@ -99,6 +115,8 @@ export class TirionFixerAdapter implements FixerPort {
   private readonly command: string;
   private readonly baseArgs: readonly string[];
   private readonly timeoutMs: number;
+  private readonly model?: string;
+  private readonly providerProfile?: string;
   private readonly modelEnv: Record<string, string>;
   private readonly fallbackRateUsdPer1MTokens: number;
   private readonly supervisor: SubagentSupervisor;
@@ -107,6 +125,8 @@ export class TirionFixerAdapter implements FixerPort {
     this.command = options.command ?? "tirion";
     this.baseArgs = options.baseArgs ?? [];
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIRION_TIMEOUT_MS;
+    this.model = options.model;
+    this.providerProfile = options.providerProfile;
     this.modelEnv = filterSafeModelEnv(options.modelEnv ?? {});
     this.fallbackRateUsdPer1MTokens = options.fallbackRateUsdPer1MTokens ?? 0.5;
 
@@ -140,7 +160,7 @@ export class TirionFixerAdapter implements FixerPort {
     attempt: number;
   }): Promise<FixerResult> {
     const timeoutSec = Math.max(30, Math.floor(this.timeoutMs / 1000));
-    const prompt = buildTirionPrompt(req.issue, req.attempt);
+    const prompt = buildTirionPrompt(req.issue, req.attempt, req.worktree);
 
     const args =
       this.baseArgs.length > 0
@@ -148,6 +168,8 @@ export class TirionFixerAdapter implements FixerPort {
         : [
             "-C",
             req.worktree,
+            ...(this.providerProfile ? ["--build-provider-profile", this.providerProfile] : []),
+            ...(this.model ? ["--build-base-model", this.model] : []),
             "--mode",
             "build",
             "--access",

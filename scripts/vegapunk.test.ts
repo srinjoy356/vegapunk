@@ -1,11 +1,22 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { FakePortInRealShiftError } from "@vegapunk/contract";
 import { runWithWatchdog } from "@vegapunk/core";
 import { readLedger } from "@vegapunk/ledger";
-import { loadLocalEnv, runCli, runScrubCommand, runSnapshotCommand, runStatusCommand } from "./vegapunk.js";
+import { createFakePorts } from "@vegapunk/testing";
+import {
+  ensureTargetRepoClone,
+  loadLocalEnv,
+  runCli,
+  runRealShiftCommand,
+  runScrubCommand,
+  runSnapshotCommand,
+  runStatusCommand,
+} from "./vegapunk.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, "..");
@@ -106,8 +117,6 @@ describe("scripts/vegapunk CLI", () => {
       stoppedReason?: string;
     };
     expect(budget.stoppedReason).toBe("CLI test stop");
-
-    expect(await runCli(["shift", "--base-ref", "master"], REPO_ROOT)).toBe(2);
     expect(await runCli(["unknown"], REPO_ROOT)).toBe(2);
   });
 
@@ -296,5 +305,228 @@ describe("scripts/vegapunk CLI", () => {
     const md = readFileSync(join(shiftDir, "report.md"), "utf8");
     expect(md).toContain("SonarQube Before / After Evidence");
     expect(md).toContain("-20m");
+  });
+
+  it("bootstraps target repo clone cleanly and refuses fake ports in real shift mode", async () => {
+    const work = makeTempDir("vp-real-shift-");
+    const repoDir = join(work, "target-repo");
+    const commands: string[][] = [];
+
+    const mockExec = async (req: { args: readonly string[] }) => {
+      commands.push([...req.args]);
+      return { exitCode: 0, stdout: "", stderr: "", durationMs: 5, timedOut: false };
+    };
+
+    await ensureTargetRepoClone({
+      repoUrl: "https://github.com/Sourjya-Saha/marked",
+      repoDir,
+      baseRef: "master",
+      execImpl: mockExec,
+    });
+    expect(commands[0]).toEqual([
+      "clone",
+      "--branch",
+      "master",
+      "https://github.com/Sourjya-Saha/marked",
+      repoDir,
+    ]);
+
+    mkdirSync(join(repoDir, ".git"), { recursive: true });
+    await ensureTargetRepoClone({
+      repoUrl: "https://github.com/Sourjya-Saha/marked",
+      repoDir,
+      baseRef: "master",
+      execImpl: mockExec,
+    });
+    expect(commands[1]).toEqual(["-C", repoDir, "fetch", "origin", "master"]);
+
+    await expect(
+      runRealShiftCommand(
+        ["--shift-id", "real-guard", "--out", join(work, "out"), "--state-dir", join(work, "state")],
+        REPO_ROOT,
+        {
+          env: {
+            SONAR_TOKEN: "tok",
+            TARGET_SONAR_KEY: "Sourjya-Saha_marked",
+            TARGET_GITHUB_TOKEN: "gh_tok",
+            TARGET_REPO_URL: "https://github.com/Sourjya-Saha/marked",
+          },
+          ports: createFakePorts([]),
+          skipRepoBootstrap: true,
+        }
+      )
+    ).rejects.toThrow(FakePortInRealShiftError);
+  });
+
+  it("executes runRealShiftCommand happy path with non-fake ports, snapshots, report, and ledger scrubbing", async () => {
+    const work = makeTempDir("vp-real-happy-");
+    const wt = join(work, "wt-VP-1");
+    mkdirSync(join(wt, "src"), { recursive: true });
+    writeFileSync(join(wt, "src", "a.ts"), "export const x = 1;\n", "utf8");
+    execFileSync("git", ["init", "-q"], { cwd: wt });
+    execFileSync("git", ["config", "user.email", "ci@example.com"], { cwd: wt });
+    execFileSync("git", ["config", "user.name", "CI"], { cwd: wt });
+    execFileSync("git", ["add", "-A"], { cwd: wt });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: wt });
+
+    let snapCount = 0;
+    const mergedPrs: number[] = [];
+    const customPorts = {
+      issueSource: {
+        async listOpenIssues() {
+          return [];
+        },
+        async getIssue(key: string) {
+          return key === "VP-1"
+            ? {
+                key: "VP-1",
+                rule: "ts:S2310",
+                type: "CODE_SMELL" as const,
+                severity: "MAJOR" as const,
+                file: "src/a.ts",
+                line: 1,
+                message: "Remove loop assignment",
+                effortMinutes: 5,
+              }
+            : null;
+        },
+      },
+      fixer: {
+        async fix(req: { worktree: string }) {
+          writeFileSync(join(req.worktree, "src", "a.ts"), "export const x = 2;\n", "utf8");
+          return { ok: true, summary: "Updated src/a.ts", costUsd: 0.05 };
+        },
+      },
+      worktree: {
+        async prepare() {
+          return wt;
+        },
+        async reset() {
+          // noop in temp repo
+        },
+        async remove() {
+          // noop in temp repo
+        },
+      },
+      testRunner: {
+        async run() {
+          return { passed: true, total: 10, failed: 0, durationMs: 25 };
+        },
+      },
+      quality: {
+        async pullRequestGate() {
+          return {
+            status: "OK" as const,
+            resolvedIssueKeys: [],
+            newIssueKeys: [],
+            url: "https://sonarcloud.io/summary/new_code?id=Sourjya-Saha_marked&pullRequest=3",
+          };
+        },
+        async projectDebtMinutes() {
+          return 552;
+        },
+      },
+      scm: {
+        async findPullRequest() {
+          return null;
+        },
+        async pushBranch() {
+          return { commitSha: "abc1234" };
+        },
+        async openPullRequest(branch: string) {
+          return {
+            number: 3,
+            url: "https://github.com/Sourjya-Saha/marked/pull/3",
+            headBranch: branch,
+            state: "open" as const,
+          };
+        },
+        async mergePullRequest(prNumber: number) {
+          mergedPrs.push(prNumber);
+        },
+        async labelPullRequest() {
+          // noop
+        },
+        async revertMerged() {
+          throw new Error("Should not revert");
+        },
+        async mainStatus() {
+          return { ciGreen: true, sonarGateOk: true };
+        },
+      },
+      clock: {
+        now: () => new Date("2026-12-19T17:00:00Z"),
+        sleep: async () => {},
+      },
+    };
+
+    const result = await runRealShiftCommand(
+      [
+        "--shift-id",
+        "real-happy-1",
+        "--issue",
+        "VP-1",
+        "--max-issues",
+        "1",
+        "--concurrency",
+        "1",
+        "--patrol-ticks",
+        "1",
+        "--out",
+        join(work, "out"),
+        "--state-dir",
+        join(work, "state"),
+      ],
+      REPO_ROOT,
+      {
+        env: {
+          SONAR_TOKEN: "sonar_secret_value_123",
+          TARGET_SONAR_KEY: "Sourjya-Saha_marked",
+          TARGET_GITHUB_TOKEN: "gh_secret_value_456",
+          TARGET_REPO_URL: "https://github.com/Sourjya-Saha/marked",
+          SONAR_GATE_POLL_INTERVAL_MS: "1",
+          SONAR_GATE_TIMEOUT_MS: "5",
+        },
+        ports: customPorts,
+        sonarSnapshotter: {
+          async getProjectSnapshot() {
+            snapCount += 1;
+            return snapCount === 1
+              ? {
+                  projectKey: "Sourjya-Saha_marked",
+                  capturedAt: "2026-12-19T17:00:00.000Z",
+                  debtMinutes: 557,
+                  bugs: 57,
+                  vulnerabilities: 9,
+                  codeSmells: 39,
+                  securityHotspots: 0,
+                  totalIssues: 105,
+                }
+              : {
+                  projectKey: "Sourjya-Saha_marked",
+                  capturedAt: "2026-12-19T17:01:00.000Z",
+                  debtMinutes: 552,
+                  bugs: 57,
+                  vulnerabilities: 9,
+                  codeSmells: 38,
+                  securityHotspots: 0,
+                  totalIssues: 104,
+                };
+          },
+        },
+        skipRepoBootstrap: true,
+      }
+    );
+
+    expect(mergedPrs).toEqual([3]);
+    expect(result.issuesProcessed).toBe(1);
+    expect(existsSync(join(work, "out", "sonar-before.json"))).toBe(true);
+    expect(existsSync(join(work, "out", "sonar-after.json"))).toBe(true);
+    expect(existsSync(join(work, "out", "report.md"))).toBe(true);
+    expect(existsSync(join(work, "out", "ledger.scrubbed.jsonl"))).toBe(true);
+    const md = readFileSync(join(work, "out", "report.md"), "utf8");
+    expect(md).toContain("105");
+    expect(md).toContain("104");
+    expect(md).toContain("-5m");
   });
 });

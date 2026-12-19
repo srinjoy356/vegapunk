@@ -23,3 +23,10 @@
 - Executed real `TirionFixerAdapter.fix()` (real `tirion v0.5.0.983` binary inside `LocalSandbox`) on live SonarCloud issue `AaKIaQi2v2QS2ug_3gv7` (`typescript:S2310` at `src/helpers.ts:361`):
   - Returned `ok: true`, `sessionId: sess_d84104ca29ed26df`, `costUsd: 0.064353` (`126,784` in / `1,923` out tokens), and `npm test` passed `425/425` on the edited scratch worktree.
 - Executed real `explainDecisionWithShaka()` via Omega `agentStep` (`tools: []`) against NVIDIA NIM (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`).
+
+## Day-3 Live End-to-End Shift (`Sourjya-Saha/marked` PR #3)
+- Executed full real autonomous shift (`pnpm vegapunk shift --shift-id day3-live-09 --issue AaKIaQi2v2QS2ug_3gv7 --max-issues 1 --concurrency 1 --patrol-ticks 1 --llm-report`):
+  - **Fixer (Edison / Tirion + NVIDIA NIM `nvidia/nemotron-3.5-lightning-30b-a3b`)**: converted `buildCloserRunIndex` in `src/helpers.ts` from `for` loop with `i = j - 1;` reassignment to a behavior-preserving `while` loop (`costUsd: $0.077614`).
+  - **Local Verification (Pythagoras / `--network=none` Docker + ScopeOkGate)**: built `vegapunk-target-runner:latest` from `Sourjya-Saha/marked`; ran full `npm test` (`2676/2676` passing before and after inside `--network=none --read-only --cap-drop=ALL`); `ScopeOkGate` verified `6/40` changed lines scoped strictly to `src/helpers.ts`.
+  - **SCM & SonarCloud Gate**: pushed branch `vegapunk/AaKIaQi2v2QS2ug_3gv7`, opened `https://github.com/Sourjya-Saha/marked/pull/3`, polled SonarCloud Automatic Analysis from `NONE` to `OK` (`0` new issues), merged PR #3 cleanly (`commitSha: 4b0151446f28805a9d3521e3d935f8e3ff6b88a5`).
+  - **Atlas Patrol & Before/After Sonar Snapshot**: `atlas` patrol verified `main` `ciGreen=true, sonarGateOk=true`; SonarCloud `master` snapshot improved from `105` issues / `557m` debt (`39` code smells) to `104` issues / `552m` debt (`38` code smells, `-5m` burned); Morning Report + scrubbed ledger generated cleanly.

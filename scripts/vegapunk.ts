@@ -1,8 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parsePolicy } from "@vegapunk/contract";
 import {
+  assertNoFakes,
+  parsePolicy,
+  type PortBundle,
+  type SonarIssue,
+} from "@vegapunk/contract";
+import {
+  TirionFixerAdapter,
   VegapunkDaemon,
   YorkGovernor,
   explainDecisionWithShaka,
@@ -11,13 +18,19 @@ import {
   selectBatch,
 } from "@vegapunk/core";
 import {
+  AdapterCommandError,
+  ContainerTestRunnerAdapter,
   GitHubScmAdapter,
+  GitWorktreeAdapter,
+  ScopeOkGate,
   SonarIssueSourceAdapter,
   SonarQualityAdapter,
+  execCommand,
   formatAdapterConfigSummary,
   loadGitHubConfigFromEnv,
   loadSonarConfigFromEnv,
   resolveSonarPollerConfig,
+  type CommandExecutor,
   type FetchLike,
 } from "@vegapunk/gates";
 import { readLedger, scrubLedgerFile } from "@vegapunk/ledger";
@@ -87,13 +100,15 @@ export async function writeMorningReportFiles(
   options: {
     beforePath?: string;
     afterPath?: string;
+    beforeSnapshot?: SonarSnapshotMetrics;
+    afterSnapshot?: SonarSnapshotMetrics;
     withOmegaNotes?: boolean;
   } = {}
 ): Promise<string[]> {
   const ledgerPath = join(shiftDir, "ledger.jsonl");
   const events = readLedger(ledgerPath);
-  const before = loadSnapshotJson(options.beforePath);
-  const after = loadSnapshotJson(options.afterPath);
+  const before = options.beforeSnapshot ?? loadSnapshotJson(options.beforePath);
+  const after = options.afterSnapshot ?? loadSnapshotJson(options.afterPath);
   const sonarEvidence: SonarBeforeAfterEvidence | undefined =
     before || after ? { ...(before ? { before } : {}), ...(after ? { after } : {}) } : undefined;
 
@@ -117,6 +132,91 @@ export async function writeMorningReportFiles(
   writeFileSync(htmlPath, report.html, "utf8");
   writeFileSync(discordPath, report.discordMessage, "utf8");
   return [mdPath, htmlPath, discordPath];
+}
+
+function buildDefaultShiftId(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `live-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+}
+
+function resolveTirionCommand(env: Readonly<Record<string, string | undefined>>): string {
+  if (env.TIRION_BIN?.trim()) {
+    return env.TIRION_BIN.trim();
+  }
+  const userLocal = join(homedir(), ".local", "bin", "tirion");
+  if (existsSync(userLocal)) {
+    return userLocal;
+  }
+  return "tirion";
+}
+
+function collectExtraSecrets(
+  env: Readonly<Record<string, string | undefined>>
+): string[] {
+  return [
+    env.SONAR_TOKEN,
+    env.TARGET_GITHUB_TOKEN,
+    env.GITHUB_TOKEN,
+    env.NVIDIA_API_KEY,
+    env.TIRION_VORTEX_TOKEN,
+  ].filter((v): v is string => typeof v === "string" && v.length >= 6);
+}
+
+async function runCheckedGit(
+  execImpl: CommandExecutor,
+  args: readonly string[],
+  commandLabel: string
+): Promise<void> {
+  const res = await execImpl({
+    command: "git",
+    args,
+    env: { GIT_TERMINAL_PROMPT: "0" },
+    timeoutMs: 120_000,
+  });
+  if (res.exitCode !== 0 || res.timedOut) {
+    throw new AdapterCommandError({
+      adapter: "TargetRepoBootstrap",
+      command: commandLabel,
+      exitCode: res.exitCode,
+      stderr: res.stderr || res.stdout,
+      timedOut: res.timedOut,
+    });
+  }
+}
+
+/** Clones or fast-forwards the clean target fork base branch into `repoDir`. */
+export async function ensureTargetRepoClone(params: {
+  repoUrl: string;
+  repoDir: string;
+  baseRef: string;
+  execImpl?: CommandExecutor;
+}): Promise<void> {
+  const execImpl = params.execImpl ?? execCommand;
+  if (!existsSync(join(params.repoDir, ".git"))) {
+    mkdirSync(resolve(params.repoDir, ".."), { recursive: true });
+    await runCheckedGit(
+      execImpl,
+      ["clone", "--branch", params.baseRef, params.repoUrl, params.repoDir],
+      `git clone --branch ${params.baseRef}`
+    );
+    return;
+  }
+
+  await runCheckedGit(
+    execImpl,
+    ["-C", params.repoDir, "fetch", "origin", params.baseRef],
+    `git fetch origin ${params.baseRef}`
+  );
+  await runCheckedGit(
+    execImpl,
+    ["-C", params.repoDir, "checkout", "-B", params.baseRef, `origin/${params.baseRef}`],
+    `git checkout -B ${params.baseRef}`
+  );
+  await runCheckedGit(
+    execImpl,
+    ["-C", params.repoDir, "reset", "--hard", `origin/${params.baseRef}`],
+    `git reset --hard origin/${params.baseRef}`
+  );
 }
 
 export async function runFakeShiftCommand(
@@ -185,6 +285,236 @@ export async function runFakeShiftCommand(
   };
   console.log(JSON.stringify(payload, null, 2));
   return payload;
+}
+
+export interface RealShiftOverrides {
+  env?: Readonly<Record<string, string | undefined>>;
+  ports?: PortBundle;
+  skipRepoBootstrap?: boolean;
+  sonarSnapshotter?: {
+    getProjectSnapshot: () => Promise<SonarSnapshotMetrics>;
+  };
+}
+
+/**
+ * Runs a real live Vegapunk shift against the target fork using `@vegapunk/gates` adapters,
+ * headless Tirion, no-network Docker tests, automatic Sonar before/after snapshots, and
+ * automatic ledger scrubbing at shift end.
+ */
+export async function runRealShiftCommand(
+  args: readonly string[],
+  repoRoot: string = process.cwd(),
+  overrides: RealShiftOverrides = {}
+): Promise<Record<string, unknown>> {
+  const env = overrides.env ?? process.env;
+  const basePolicy = loadPolicyFile(repoRoot);
+  const shiftId = getArg(args, "--shift-id") ?? buildDefaultShiftId();
+  const outBase = resolve(repoRoot, getArg(args, "--out") ?? join("runs", shiftId));
+  const stateDir = resolve(repoRoot, getArg(args, "--state-dir") ?? join(".vegapunk", shiftId));
+  const repoDir = resolve(
+    repoRoot,
+    getArg(args, "--repo-dir") ?? join(".vegapunk", "target-repo")
+  );
+  const worktreesDir = resolve(repoRoot, join(".vegapunk", "wt", shiftId));
+
+  const maxIssuesArg = getArg(args, "--max-issues");
+  const concurrencyArg = getArg(args, "--concurrency");
+  const patrolTicksArg = getArg(args, "--patrol-ticks");
+  const issueKeyFilter = getArg(args, "--issue")?.trim();
+  const policy = {
+    ...basePolicy,
+    ...(maxIssuesArg ? { maxIssues: Math.max(1, Number.parseInt(maxIssuesArg, 10) || 1) } : {}),
+    ...(concurrencyArg
+      ? { concurrency: Math.max(1, Number.parseInt(concurrencyArg, 10) || 1) }
+      : {}),
+    ...(args.includes("--no-auto-merge") ? { autoMerge: false } : {}),
+  };
+
+  let patrolTicks = 1;
+  if (args.includes("--patrol")) {
+    patrolTicks = Number.POSITIVE_INFINITY;
+  } else if (patrolTicksArg !== undefined) {
+    const parsed = Number.parseInt(patrolTicksArg, 10);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      patrolTicks = parsed;
+    }
+  }
+
+  const sonarConfig = loadSonarConfigFromEnv(env);
+  const githubConfig = loadGitHubConfigFromEnv(env);
+  const pollerConfig = resolveSonarPollerConfig(env);
+  const baseRef = getArg(args, "--base-ref") ?? githubConfig.defaultBranch;
+  const targetRepoUrl = env.TARGET_REPO_URL ?? `https://github.com/${githubConfig.owner}/${githubConfig.repo}`;
+
+  if (!overrides.skipRepoBootstrap) {
+    await ensureTargetRepoClone({ repoUrl: targetRepoUrl, repoDir, baseRef });
+  }
+
+  mkdirSync(outBase, { recursive: true });
+  mkdirSync(stateDir, { recursive: true });
+
+  const rawIssueSource =
+    overrides.ports?.issueSource ?? new SonarIssueSourceAdapter({ config: sonarConfig });
+  const issueSource = issueKeyFilter
+    ? {
+        async listOpenIssues(limit: number): Promise<SonarIssue[]> {
+          const single = await rawIssueSource.getIssue(issueKeyFilter);
+          if (single) {
+            return [single];
+          }
+          const batch = await rawIssueSource.listOpenIssues(limit);
+          return batch.filter((i) => i.key === issueKeyFilter);
+        },
+        getIssue: (key: string) => rawIssueSource.getIssue(key),
+      }
+    : rawIssueSource;
+
+  const qualityAdapter = new SonarQualityAdapter({ config: sonarConfig });
+  if (overrides.ports) {
+    assertNoFakes(overrides.ports);
+  }
+
+  let tirionAdapter: TirionFixerAdapter | undefined;
+  const ports: PortBundle = overrides.ports
+    ? overrides.ports
+    : (() => {
+        tirionAdapter = new TirionFixerAdapter({
+          stateDir,
+          command: resolveTirionCommand(env),
+          timeoutMs: policy.budget.tirionTimeoutMs,
+          model: env.TIRION_MODEL,
+          providerProfile: env.TIRION_PROVIDER_PROFILE,
+          modelEnv: env.NVIDIA_API_KEY ? { NVIDIA_API_KEY: env.NVIDIA_API_KEY } : {},
+        });
+        return {
+          issueSource,
+          quality: qualityAdapter,
+          scm: new GitHubScmAdapter({
+            config: githubConfig,
+            remoteUrl: targetRepoUrl,
+            shiftId,
+          }),
+          worktree: new GitWorktreeAdapter({
+            repoDir,
+            worktreesDir,
+          }),
+          testRunner: new ContainerTestRunnerAdapter({
+            testCommand: env.TARGET_TEST_CMD ?? "npm test",
+            timeoutMs: pollerConfig.timeoutMs,
+          }),
+          fixer: tirionAdapter,
+          clock: {
+            now: () => new Date(),
+            sleep: (ms: number) => new Promise((r) => setTimeout(r, ms)),
+          },
+        };
+      })();
+
+  if (issueKeyFilter && overrides.ports) {
+    ports.issueSource = issueSource;
+  }
+
+  assertNoFakes(ports);
+
+    try {
+      const snapshotter = overrides.sonarSnapshotter ?? qualityAdapter;
+      const beforeSnapshot = await snapshotter.getProjectSnapshot();
+      writeFileSync(
+        join(outBase, "sonar-before.json"),
+        `${JSON.stringify(beforeSnapshot, null, 2)}\n`,
+        "utf8"
+      );
+
+      let generatedReports: string[] = [];
+      let scrubbedPath: string | undefined;
+      let afterSnapshot: SonarSnapshotMetrics | undefined;
+
+      const daemon = new VegapunkDaemon({
+        shiftId,
+        shiftDir: outBase,
+        stateDir,
+        baseRef,
+        policy,
+        ports,
+        synthetic: false,
+        localScopeGate: new ScopeOkGate(),
+        gatePollIntervalMs: pollerConfig.pollIntervalMs,
+        gatePollMaxAttempts: pollerConfig.maxAttempts,
+        heartbeatIntervalMs: 5_000,
+        patrolTicks,
+        onBootSweep: async () => {
+          if (tirionAdapter) {
+            await tirionAdapter.sweepStaleSessions();
+          }
+        },
+        shakaExplainer: ({ issue, gateResults, decision }) =>
+          explainDecisionWithShaka({
+            issue,
+            gateResults,
+            decision,
+            apiKey: env.NVIDIA_API_KEY,
+            model: env.OMEGA_MODEL?.replace(/^nvidia:/, ""),
+          }),
+        onShiftEnd: async (summary) => {
+          const hasMerged = summary.outcomes.some((o) => o.finalState === "MERGED");
+          const maxSnapshotPolls = !overrides.sonarSnapshotter && hasMerged ? 12 : 1;
+          for (let poll = 0; poll < maxSnapshotPolls; poll += 1) {
+            if (poll > 0) {
+              await new Promise((r) => setTimeout(r, 5_000));
+            }
+            afterSnapshot = await snapshotter.getProjectSnapshot().catch(() => undefined);
+            if (
+              afterSnapshot &&
+              (afterSnapshot.totalIssues < beforeSnapshot.totalIssues ||
+                afterSnapshot.debtMinutes < beforeSnapshot.debtMinutes)
+            ) {
+              break;
+            }
+          }
+          if (afterSnapshot) {
+            writeFileSync(
+              join(summary.shiftDir, "sonar-after.json"),
+              `${JSON.stringify(afterSnapshot, null, 2)}\n`,
+              "utf8"
+            );
+          }
+          generatedReports = await writeMorningReportFiles(summary.shiftDir, {
+            beforeSnapshot,
+            afterSnapshot,
+            withOmegaNotes: args.includes("--llm-report") || Boolean(env.NVIDIA_API_KEY),
+          });
+          scrubbedPath = join(summary.shiftDir, "ledger.scrubbed.jsonl");
+          scrubLedgerFile(join(summary.shiftDir, "ledger.jsonl"), scrubbedPath, {
+            extraLocalPaths: [repoRoot, repoDir, worktreesDir],
+            extraSecrets: collectExtraSecrets(env),
+          });
+          return { reportPaths: [...generatedReports, scrubbedPath] };
+        },
+      });
+
+      const summary = await daemon.run();
+      const payload = {
+        mode: "real",
+        config: formatAdapterConfigSummary({ sonar: sonarConfig, github: githubConfig }),
+        shiftId: summary.shiftId,
+        shiftDir: summary.shiftDir,
+        baseRef,
+        resumed: summary.resumed,
+        crashDetected: summary.crashDetected,
+        issuesProcessed: summary.outcomes.length,
+        outcomes: summary.outcomes,
+        rolledBackPrNumbers: summary.rolledBackPrNumbers,
+        usdSpent: summary.budget.usdSpent,
+        sonarBefore: beforeSnapshot,
+        sonarAfter: afterSnapshot,
+        reportPaths: generatedReports,
+        scrubbedLedgerPath: scrubbedPath,
+      };
+      console.log(JSON.stringify(payload, null, 2));
+      return payload;
+    } finally {
+      tirionAdapter?.dispose();
+    }
 }
 
 export async function runStatusCommand(
@@ -273,17 +603,10 @@ export function runScrubCommand(
     repoRoot,
     getArg(args, "--out") ?? join("runs", shiftId, "ledger.scrubbed.jsonl")
   );
-  const extraSecrets = [
-    env.SONAR_TOKEN,
-    env.TARGET_GITHUB_TOKEN,
-    env.GITHUB_TOKEN,
-    env.NVIDIA_API_KEY,
-    env.TIRION_VORTEX_TOKEN,
-  ].filter((v): v is string => typeof v === "string" && v.length >= 6);
 
   const res = scrubLedgerFile(inPath, outPath, {
     extraLocalPaths: [repoRoot],
-    extraSecrets,
+    extraSecrets: collectExtraSecrets(env),
   });
   console.log(JSON.stringify({ action: "scrub", inPath, outPath, ...res }, null, 2));
   return { exitCode: 0, eventsWritten: res.eventsWritten, outPath };
@@ -334,6 +657,11 @@ export async function runCli(
     return 0;
   }
 
+  if (cmd === "shift") {
+    await runRealShiftCommand(args.slice(1), repoRoot);
+    return 0;
+  }
+
   if (cmd === "status") {
     return (await runStatusCommand(args.slice(1), process.env)).exitCode;
   }
@@ -364,22 +692,8 @@ export async function runCli(
     return result.lastExitCode ?? 0;
   }
 
-  if (cmd === "shift") {
-    const baseRef =
-      getArg(args.slice(1), "--base-ref") ??
-      process.env.TARGET_DEFAULT_BRANCH ??
-      "main";
-    const targetRepo = process.env.TARGET_REPO_URL ?? "(unset TARGET_REPO_URL)";
-    const targetSonar = process.env.TARGET_SONAR_KEY ?? "(unset TARGET_SONAR_KEY)";
-    // Real shift requires WorktreePort, container TestRunnerPort, and mutating ScmPort (Day 2/3 gates).
-    console.error(
-      `Real shift target=${targetRepo} sonar=${targetSonar} baseRef=${baseRef}. Complete Day-2 mutating ScmPort/WorktreePort/TestRunnerPort adapters in @vegapunk/gates before starting real shift, or use 'shift --fake' / 'status'.`
-    );
-    return 2;
-  }
-
   console.error(
-    "Usage: pnpm vegapunk <shift --fake | status | snapshot | scrub | report | kill-switch | watchdog> [options]"
+    "Usage: pnpm vegapunk <shift [--fake] | status | snapshot | scrub | report | kill-switch | watchdog> [options]"
   );
   return 2;
 }

@@ -18,3 +18,11 @@ Running log of friction, bugs, surprises, and wins while building Vegapunk for t
   - `AgentWorkflowRunner.run(workflow, { input })` expects the `input` field on `AgentWorkflowRunInput` (rather than `prompt`) even when delegating to an `agentStep`.
 - **Tirion (`v0.5.0.983`)**:
   - Verified real `TirionFixerAdapter.fix()` inside Omega `LocalSandbox({ inheritEnv: false })` cleanly resolves live `Sourjya-Saha_marked` SonarQube issue `typescript:S2310` while keeping SCM/Sonar tokens isolated.
+
+## 2026-12-19
+- **NVIDIA NIM & Tirion**:
+  - `nvidia/nemotron-3-ultra-550b-a55b` started returning HTTP `400 DEGRADED function cannot be invoked`; `nvidia/nemotron-3.5-super-vl-120b-a12b` sent `pages: "none"` on `read_slice` calls for `.ts` files, triggering repeated schema validation failures. Switching Tirion's Build role (`--build-base-model`) to `nvidia/nemotron-3.5-lightning-30b-a3b` resolved both issues cleanly.
+  - Running headless Tirion in a detached `git worktree` caused Tirion's git-root detection to resolve `.vegapunk/target-repo` when the prompt used a relative file path, and asking Tirion to run tests in a bare worktree (where `node_modules` lives only inside Docker) triggered Tirion's failed-verification recovery loop (`status=incomplete`). Passing the explicit worktree path in the prompt and delegating test execution to the Docker verifier fixed both.
+- **SonarCloud & GitHub Integration**:
+  - Real SonarCloud PR analysis returns `projectStatus.status: "NONE"` (not `404`/`PENDING`) until Automatic Analysis completes (~25-35s), and `/api/issues/search?pullRequest=<n>&resolved=true` returns `[]` for baseline `master` issues until the PR merges to `master` (`Sourjya-Saha/marked` PR #2/#3). Polling through `"NONE"` and treating `status === "OK"` + `0` new issues on scoped edits as PR-verified resolved both.
+  - Closing an unmerged trial PR left `findPullRequest` returning `"closed"` PR #2; skipping `"closed"` PRs in `openPullRequest`, `vp_commit_push`, and `vp_open_pr` allows clean re-runs on the same issue.

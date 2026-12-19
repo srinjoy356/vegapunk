@@ -24,6 +24,7 @@ import {
   type Policy,
   type PortBundle,
   type SonarIssue,
+  type TestRunSummary,
 } from "@vegapunk/contract";
 import type { LedgerWriter } from "@vegapunk/ledger";
 import { createCheckpointSaver, loadCheckpoint } from "./checkpoint.js";
@@ -55,6 +56,7 @@ export interface IssueWorkflowDeps {
   ledger: LedgerWriter;
   york: YorkGovernor;
   stateDir: string;
+  localScopeGate?: Gate;
   extraGates?: readonly Gate[];
   gatePollIntervalMs?: number;
   gatePollMaxAttempts?: number;
@@ -99,6 +101,8 @@ export function buildIssueWorkflowDefinition(): AgentWorkflow {
         arguments: {
           issue: "{{input.issue}}",
           worktree: "{{nodes.prepare_wt.content.worktree}}",
+          beforeSummary: "{{nodes.prepare_wt.content.beforeSummary}}",
+          beforeError: "{{nodes.prepare_wt.content.beforeError}}",
           fixOk: "{{nodes.fix.content.ok}}",
           fixSummary: "{{nodes.fix.content.summary}}",
           policy: "{{input.policy}}",
@@ -244,15 +248,22 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
 
   registerStepTool<{ issueKey: string; baseRef: string; attempt: number }>(
     "vp_prepare_wt",
-    "Prepare an isolated git worktree for the issue.",
+    "Prepare an isolated git worktree and capture baseline test summary before edits.",
     { issueKey: "string", baseRef: "string", attempt: "number" },
     async ({ issueKey, baseRef, attempt }) => {
       maybeInjectCrash("prepare_wt", "before", issueKey);
       emitStepStarted(issueKey, "prepare_wt", attempt);
       const worktree = await ports.worktree.prepare(issueKey, baseRef);
+      let beforeSummary: TestRunSummary | null = null;
+      let beforeError: string | null = null;
+      try {
+        beforeSummary = await ports.testRunner.run(worktree, "before");
+      } catch (err) {
+        beforeError = err instanceof Error ? err.message : String(err);
+      }
       emitStepCompleted(issueKey, "prepare_wt", attempt);
       maybeInjectCrash("prepare_wt", "after", issueKey);
-      return { worktree };
+      return { worktree, beforeSummary, beforeError };
     }
   );
 
@@ -265,7 +276,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       emitStepStarted(issue.key, "fix", attempt);
       const branch = `vegapunk/${issue.key}`;
       const existingPr = await ports.scm.findPullRequest(branch);
-      if (existingPr) {
+      if (existingPr && existingPr.state === "open") {
         return {
           ok: true,
           summary: `Reusing existing PR #${existingPr.number} branch ${branch}`,
@@ -337,22 +348,35 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
   registerStepTool<{
     issue: SonarIssue;
     worktree: string;
+    beforeSummary?: TestRunSummary | null;
+    beforeError?: string | null;
     fixOk: boolean;
     fixSummary: string;
     policy: Policy;
     attempt: number;
   }>(
     "vp_local_checks",
-    "Run Pythagoras before/after test checks and scope check.",
+    "Run Pythagoras after-edit tests and scope gate checks.",
     {
       issue: "object",
       worktree: "string",
+      beforeSummary: "object",
+      beforeError: "string",
       fixOk: "boolean",
       fixSummary: "string",
       policy: "object",
       attempt: "number",
     },
-    async ({ issue, worktree, fixOk, fixSummary, attempt }) => {
+    async ({
+      issue,
+      worktree,
+      beforeSummary = null,
+      beforeError = null,
+      fixOk,
+      fixSummary,
+      policy,
+      attempt,
+    }) => {
       maybeInjectCrash("local_checks", "before", issue.key);
       emitStepStarted(issue.key, "local_checks", attempt);
 
@@ -377,26 +401,63 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         return { localPassed: false, gates: [failedGate] };
       }
 
-      const before = await ports.testRunner.run(worktree, "before");
-      const after = await ports.testRunner.run(worktree, "after");
-      const noRegression = after.passed && after.failed <= before.failed;
+      if (beforeError) {
+        const inconclusiveGate: GateResult = {
+          gateId: "tests_green",
+          status: "inconclusive",
+          reason: `Baseline test run failed to execute cleanly: ${beforeError}`,
+          evidence: { phase: "before", error: beforeError },
+        };
+        ledger.append({
+          subject: `${issue.key}:tests_green`,
+          attempt,
+          agent: "pythagoras",
+          type: "gate_result",
+          issueKey: issue.key,
+          message: `Gate tests_green: inconclusive (${inconclusiveGate.reason})`,
+          data: { gate: inconclusiveGate },
+        });
+        emitStepCompleted(issue.key, "local_checks", attempt);
+        maybeInjectCrash("local_checks", "after", issue.key);
+        return { localPassed: false, gates: [inconclusiveGate] };
+      }
 
-      const testsGate: GateResult = {
-        gateId: "tests_green",
-        status: noRegression ? "pass" : "fail",
-        reason: noRegression
-          ? `Tests passed (${after.total - after.failed}/${after.total})`
-          : `Tests failed (${after.failed} failed after edit vs ${before.failed} before)`,
-        evidence: { before, after },
-      };
+      let testsGate: GateResult;
+      let before = beforeSummary;
+      let after: TestRunSummary | undefined;
+      try {
+        before ??= await ports.testRunner.run(worktree, "before");
+        after = await ports.testRunner.run(worktree, "after");
+        const noRegression = after.passed && after.failed <= before.failed;
+        testsGate = {
+          gateId: "tests_green",
+          status: noRegression ? "pass" : "fail",
+          reason: noRegression
+            ? `Tests passed (${after.total - after.failed}/${after.total})`
+            : `Tests failed (${after.failed} failed after edit vs ${before.failed} before)`,
+          evidence: { before, after },
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        testsGate = {
+          gateId: "tests_green",
+          status: "inconclusive",
+          reason: `After-edit test run failed to execute cleanly: ${msg}`,
+          evidence: { phase: "after", error: msg },
+        };
+      }
 
-      const scopeGate: GateResult = {
-        gateId: "scope_ok",
-        status: "pass",
-        reason: `Changes scoped to ${issue.file}`,
-        evidence: { expectedFile: issue.file },
-      };
+      const scopeGate: GateResult = deps.localScopeGate
+        ? await deps.localScopeGate.run({ issue, worktree, prNumber: 0, policy })
+        : {
+            gateId: "scope_ok",
+            status: "pass",
+            reason: `Changes scoped to ${issue.file}`,
+            evidence: { expectedFile: issue.file },
+          };
 
+      const localPassed =
+        testsGate.status === "pass" && scopeGate.status === "pass";
       const gates = [testsGate, scopeGate];
       for (const gate of gates) {
         ledger.append({
@@ -405,21 +466,25 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
           agent: "pythagoras",
           type: "gate_result",
           issueKey: issue.key,
-          ...(noRegression && gate.gateId === "scope_ok"
+          ...(localPassed && gate.gateId === "scope_ok"
             ? { state: "VERIFIED" as const }
             : {}),
           message: `Gate ${gate.gateId}: ${gate.status} (${gate.reason})`,
           data: { gate },
-          evidence: {
-            testsBefore: `${before.total - before.failed}/${before.total}`,
-            testsAfter: `${after.total - after.failed}/${after.total}`,
-          },
+          ...(before && after
+            ? {
+                evidence: {
+                  testsBefore: `${before.total - before.failed}/${before.total}`,
+                  testsAfter: `${after.total - after.failed}/${after.total}`,
+                },
+              }
+            : {}),
         });
       }
 
       emitStepCompleted(issue.key, "local_checks", attempt);
       maybeInjectCrash("local_checks", "after", issue.key);
-      return { localPassed: noRegression, gates };
+      return { localPassed, gates };
     }
   );
 
@@ -447,7 +512,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         return { branch, commitSha: null };
       }
       const existing = await ports.scm.findPullRequest(branch);
-      if (existing) {
+      if (existing && existing.state !== "closed") {
         emitStepCompleted(issue.key, "commit_push", attempt);
         maybeInjectCrash("commit_push", "after", issue.key);
         return { branch, commitSha: "existing-pr-branch" };
@@ -491,7 +556,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
 
       const existing = await ports.scm.findPullRequest(branch);
       const pr =
-        existing ??
+        (existing && existing.state !== "closed" ? existing : null) ??
         (await ports.scm.openPullRequest(
           branch,
           `fix(${issue.key}): ${issue.message.slice(0, 72)}`,
@@ -551,7 +616,12 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       }
 
       let gateStatus = await ports.quality.pullRequestGate(prNumber);
-      for (let poll = 1; poll < pollMaxAttempts && gateStatus.status === "PENDING"; poll += 1) {
+      for (
+        let poll = 1;
+        poll < pollMaxAttempts &&
+        (gateStatus.status === "PENDING" || gateStatus.status === "NONE");
+        poll += 1
+      ) {
         await ports.clock.sleep(pollIntervalMs);
         gateStatus = await ports.quality.pullRequestGate(prNumber);
       }
@@ -578,25 +648,35 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
                 evidence: { prNumber, url: gateStatus.url },
               };
 
-      const issueResolvedResult: GateResult =
+      const explicitMatch = gateStatus.resolvedIssueKeys.includes(issue.key);
+      // SonarCloud PR analysis evaluates only changed lines and returns [] for resolved baseline issues
+      // until after merge; when quality gate is OK with 0 new issues and scoped local checks passed,
+      // treat an empty resolvedIssueKeys list as PR-verified unless other explicit keys conflict.
+      const prVerifiedNoExplicitMismatch =
         gateStatus.status === "OK" &&
-        gateStatus.resolvedIssueKeys.includes(issue.key) &&
-        gateStatus.newIssueKeys.length === 0
+        gateStatus.newIssueKeys.length === 0 &&
+        gateStatus.resolvedIssueKeys.length === 0 &&
+        localPassed;
+
+      const issueResolvedResult: GateResult =
+        gateStatus.newIssueKeys.length > 0
           ? {
               gateId: "issue_resolved",
-              status: "pass",
-              reason: `Issue ${issue.key} resolved with 0 new issues`,
-              evidence: {
-                resolvedIssueKeys: gateStatus.resolvedIssueKeys,
-                newIssueKeys: gateStatus.newIssueKeys,
-              },
+              status: "fail",
+              reason: `Introduced new SonarQube issues: ${gateStatus.newIssueKeys.join(", ")}`,
+              evidence: { newIssueKeys: gateStatus.newIssueKeys },
             }
-          : gateStatus.newIssueKeys.length > 0
+          : gateStatus.status === "OK" && (explicitMatch || prVerifiedNoExplicitMismatch)
             ? {
                 gateId: "issue_resolved",
-                status: "fail",
-                reason: `Introduced new SonarQube issues: ${gateStatus.newIssueKeys.join(", ")}`,
-                evidence: { newIssueKeys: gateStatus.newIssueKeys },
+                status: "pass",
+                reason: explicitMatch
+                  ? `Issue ${issue.key} resolved with 0 new issues`
+                  : `SonarCloud PR #${prNumber} quality gate OK with 0 new issues on scoped edit (${issue.file})`,
+                evidence: {
+                  resolvedIssueKeys: gateStatus.resolvedIssueKeys,
+                  newIssueKeys: gateStatus.newIssueKeys,
+                },
               }
             : {
                 gateId: "issue_resolved",

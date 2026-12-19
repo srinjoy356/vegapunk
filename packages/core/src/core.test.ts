@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -293,9 +293,11 @@ describe("core: TirionFixerAdapter (Edison)", () => {
         message: "unused var",
         effortMinutes: 5,
       },
-      1
+      1,
+      "/tmp/wt-s1"
     );
-    expect(prompt).toContain("src/a.ts:10");
+    expect(prompt).toContain("/tmp/wt-s1/src/a.ts:10");
+    expect(prompt).toContain("Worktree path");
 
     const fromMicros = parseTirionResultJson(
       JSON.stringify({
@@ -378,6 +380,45 @@ describe("core: TirionFixerAdapter (Edison)", () => {
       const swept = await adapter.sweepStaleSessions();
       expect(swept).toHaveLength(0);
       adapter.dispose();
+
+      const wrapper = join(dir, "mock-tirion-exec.mjs");
+      writeFileSync(
+        wrapper,
+        `#!${process.execPath}
+process.stdout.write(JSON.stringify({
+  schema_version: 1,
+  session_id: "sess_flags",
+  outcome: { status: "completed" },
+  final_text: "args=" + process.argv.slice(2).join(" ")
+}));
+`,
+        "utf8"
+      );
+      chmodSync(wrapper, 0o755);
+      const flagsAdapter = new TirionFixerAdapter({
+        stateDir: dir,
+        command: wrapper,
+        providerProfile: "nvidia",
+        model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+        timeoutMs: 30_000,
+      });
+      const flagsRes = await flagsAdapter.fix({
+        issue: {
+          key: "VP-43",
+          rule: "ts:S1481",
+          type: "CODE_SMELL",
+          severity: "MINOR",
+          file: "src/x.ts",
+          message: "unused",
+          effortMinutes: 5,
+        },
+        worktree: wt,
+        attempt: 1,
+      });
+      flagsAdapter.dispose();
+      expect(flagsRes.ok).toBe(true);
+      expect(flagsRes.summary).toContain("--build-provider-profile nvidia");
+      expect(flagsRes.summary).toContain("--build-base-model nvidia/nemotron-3.5-lightning-30b-a3b");
     } finally {
       if (prevGh === undefined) delete process.env.GITHUB_TOKEN;
       else process.env.GITHUB_TOKEN = prevGh;
@@ -641,5 +682,143 @@ describe("core: VegapunkDaemon graceful stop & shaka rationale", () => {
     const summary = await daemon.run();
     // Since REC-1 was already rolled back in ledger replay, patrol does not re-revert PR #44
     expect(summary.rolledBackPrNumbers).toEqual([]);
+  });
+
+  it("enforces localScopeGate and classifies testRunner exceptions as inconclusive NEEDS_HUMAN", async () => {
+    const dir = makeTempDir("vp-local-gates-");
+    const ports = createFakePorts([
+      {
+        key: "SCOPE-1",
+        rule: "ts:S1",
+        type: "CODE_SMELL",
+        severity: "MAJOR",
+        file: "src/a.ts",
+        message: "scope breach",
+        effortMinutes: 5,
+      },
+      {
+        key: "CRASH-AFTER",
+        rule: "ts:S2",
+        type: "CODE_SMELL",
+        severity: "MAJOR",
+        file: "src/b.ts",
+        message: "after throws",
+        effortMinutes: 5,
+      },
+      {
+        key: "CRASH-BEFORE",
+        rule: "ts:S3",
+        type: "CODE_SMELL",
+        severity: "MAJOR",
+        file: "src/c.ts",
+        message: "before throws",
+        effortMinutes: 5,
+      },
+    ]);
+
+    const origRun = ports.testRunner.run.bind(ports.testRunner);
+    ports.testRunner.run = async (worktree, label) => {
+      if (label === "before" && worktree.endsWith("CRASH-BEFORE")) {
+        throw new Error("docker daemon unreachable");
+      }
+      if (label === "after" && worktree.endsWith("CRASH-AFTER")) {
+        throw new Error("docker container timed out");
+      }
+      return origRun(worktree, label);
+    };
+
+    const daemon = new VegapunkDaemon({
+      shiftId: "s-local-gates",
+      shiftDir: join(dir, "runs"),
+      stateDir: join(dir, ".vegapunk"),
+      policy: { ...TEST_POLICY, concurrency: 1 },
+      ports,
+      synthetic: true,
+      heartbeatIntervalMs: 0,
+      localScopeGate: {
+        id: "scope_ok",
+        async run(ctx) {
+          return {
+            gateId: "scope_ok",
+            status: ctx.issue.key === "SCOPE-1" ? "fail" : "pass",
+            reason:
+              ctx.issue.key === "SCOPE-1"
+                ? "Touched unexpected file package.json"
+                : "In scope",
+            evidence: {},
+          };
+        },
+      },
+    });
+
+    const summary = await daemon.run();
+    const byKey = new Map(summary.outcomes.map((o) => [o.issueKey, o]));
+    expect(byKey.get("SCOPE-1")?.finalState).toBe("REJECTED");
+    expect(byKey.get("CRASH-AFTER")?.finalState).toBe("NEEDS_HUMAN");
+    expect(byKey.get("CRASH-BEFORE")?.finalState).toBe("NEEDS_HUMAN");
+    expect(ports.scm.snapshot().prs).toHaveLength(0);
+  });
+
+  it("polls past NONE PR-gate status and merges SonarCloud OK PRs with empty resolvedIssueKeys unless mismatched", async () => {
+    const dir = makeTempDir("vp-sonar-poll-");
+    const ports = createFakePorts([
+      {
+        key: "POLL-OK",
+        rule: "ts:S2310",
+        type: "CODE_SMELL",
+        severity: "MAJOR",
+        file: "src/helpers.ts",
+        line: 361,
+        message: "Remove assignment",
+        effortMinutes: 5,
+      },
+      {
+        key: "MISMATCH",
+        rule: "ts:S2310",
+        type: "CODE_SMELL",
+        severity: "MAJOR",
+        file: "src/other.ts",
+        line: 10,
+        message: "Remove assignment",
+        effortMinutes: 5,
+      },
+    ]);
+
+    let okPolls = 0;
+    const origGate = ports.quality.pullRequestGate.bind(ports.quality);
+    ports.quality.pullRequestGate = async (prNumber) => {
+      const pr = ports.scm.snapshot().prs.find((p) => p.number === prNumber);
+      if (pr?.headBranch === "vegapunk/POLL-OK") {
+        okPolls += 1;
+        if (okPolls === 1) {
+          return { status: "NONE", resolvedIssueKeys: [], newIssueKeys: [], url: "https://sonarcloud.io/pr/1" };
+        }
+        return { status: "OK", resolvedIssueKeys: [], newIssueKeys: [], url: "https://sonarcloud.io/pr/1" };
+      }
+      if (pr?.headBranch === "vegapunk/MISMATCH") {
+        return { status: "OK", resolvedIssueKeys: ["OTHER-ISSUE"], newIssueKeys: [], url: "https://sonarcloud.io/pr/2" };
+      }
+      return origGate(prNumber);
+    };
+
+    const policy = { ...TEST_POLICY, concurrency: 1 };
+    const daemon = new VegapunkDaemon({
+      shiftId: "poll-none",
+      shiftDir: join(dir, "shift"),
+      stateDir: join(dir, "state"),
+      policy,
+      ports,
+      synthetic: true,
+      gatePollIntervalMs: 1,
+      gatePollMaxAttempts: 5,
+      heartbeatIntervalMs: 0,
+      patrolTicks: 0,
+    });
+
+    const summary = await daemon.run();
+    const byKey = new Map(summary.outcomes.map((o) => [o.issueKey, o]));
+    expect(okPolls).toBe(2);
+    expect(byKey.get("POLL-OK")?.finalState).toBe("MERGED");
+    expect(byKey.get("MISMATCH")?.finalState).toBe("NEEDS_HUMAN");
   });
 });

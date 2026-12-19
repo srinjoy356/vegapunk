@@ -215,6 +215,33 @@ describe("github scm adapter", () => {
     const reused = await scm.openPullRequest("vegapunk/VP-77", "Title", "Body");
     expect(reused.number).toBe(77);
     expect(postCalls).toBe(1);
+
+    const closedFetch: FetchLike = async (input, init) => {
+      const method = init?.method ?? "GET";
+      if (method === "GET") {
+        return jsonResponse([
+          {
+            number: 2,
+            html_url: "https://github.com/Sourjya-Saha/marked/pull/2",
+            state: "closed",
+            merged_at: null,
+            head: { ref: "vegapunk/VP-CLOSED" },
+          },
+        ]);
+      }
+      if (method === "POST" && String(input).endsWith("/pulls")) {
+        return jsonResponse({
+          number: 3,
+          html_url: "https://github.com/Sourjya-Saha/marked/pull/3",
+          state: "open",
+          head: { ref: "vegapunk/VP-CLOSED" },
+        });
+      }
+      throw new Error(`Unexpected call: ${method} ${String(input)}`);
+    };
+    const closedScm = new GitHubScmAdapter({ config: TEST_GH_CONFIG, fetchImpl: closedFetch });
+    const reopened = await closedScm.openPullRequest("vegapunk/VP-CLOSED", "Title", "Body");
+    expect(reopened.number).toBe(3);
   });
 
   it("merges PRs idempotently, rejects closed PRs, and applies labels", async () => {

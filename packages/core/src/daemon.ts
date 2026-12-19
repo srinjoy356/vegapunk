@@ -30,6 +30,7 @@ export interface ShiftDaemonOptions {
   policy: Policy;
   ports: PortBundle;
   synthetic?: boolean;
+  localScopeGate?: Gate;
   extraGates?: readonly Gate[];
   gatePollIntervalMs?: number;
   gatePollMaxAttempts?: number;
@@ -311,6 +312,7 @@ export class VegapunkDaemon {
             ledger: this.ledger,
             york: this.york,
             stateDir: this.options.stateDir,
+            localScopeGate: this.options.localScopeGate,
             extraGates: this.options.extraGates,
             gatePollIntervalMs: this.options.gatePollIntervalMs,
             gatePollMaxAttempts: this.options.gatePollMaxAttempts,

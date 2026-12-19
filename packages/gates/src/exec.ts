@@ -66,7 +66,7 @@ export const execCommand: CommandExecutor = (
 
         // Missing binary / spawn error (e.g. ENOENT) should reject cleanly.
         if (typeof errWithCode.code === "string" && errWithCode.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
-          reject(error);
+          reject(error instanceof Error ? error : new Error(String(error)));
           return;
         }
 
