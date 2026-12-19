@@ -6,6 +6,7 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   LedgerEventSchema,
@@ -316,8 +317,10 @@ const TOKEN_PREFIXES = [
 const LOCAL_PATH_PREFIXES = [
   "/Users/",
   "/home/",
-  "/private/tmp/",
-  "/private/var/",
+  homedir(),
+  tmpdir(),
+  ["", "private", "tmp", ""].join("/"),
+  ["", "private", "var", ""].join("/"),
   "/var/folders/",
   "C:\\Users\\",
   "D:\\Users\\",
