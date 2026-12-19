@@ -528,5 +528,98 @@ describe("scripts/vegapunk CLI", () => {
     expect(md).toContain("105");
     expect(md).toContain("104");
     expect(md).toContain("-5m");
+
+    // Verify issueKeyFilter fallback when getIssue returns null + --no-auto-merge + default shiftId
+    let listCalled = 0;
+    const fallbackResult = await runRealShiftCommand(
+      [
+        "--issue",
+        "VP-FALLBACK",
+        "--no-auto-merge",
+        "--patrol-ticks",
+        "0",
+        "--out",
+        join(work, "out-fb"),
+        "--state-dir",
+        join(work, "state-fb"),
+      ],
+      REPO_ROOT,
+      {
+        env: {
+          SONAR_TOKEN: "sonar_secret_value_123",
+          TARGET_SONAR_KEY: "Sourjya-Saha_marked",
+          TARGET_GITHUB_TOKEN: "gh_secret_value_456",
+          TARGET_REPO_URL: "https://github.com/Sourjya-Saha/marked",
+        },
+        ports: {
+          ...customPorts,
+          issueSource: {
+            async getIssue() {
+              return null;
+            },
+            async listOpenIssues() {
+              listCalled += 1;
+              return [];
+            },
+          },
+        },
+        sonarSnapshotter: {
+          async getProjectSnapshot() {
+            return {
+              projectKey: "Sourjya-Saha_marked",
+              capturedAt: "2026-12-19T17:00:00.000Z",
+              debtMinutes: 557,
+              bugs: 57,
+              vulnerabilities: 9,
+              codeSmells: 39,
+              securityHotspots: 0,
+              totalIssues: 105,
+            };
+          },
+        },
+        skipRepoBootstrap: true,
+      }
+    );
+    expect(listCalled).toBe(1);
+    expect(fallbackResult.issuesProcessed).toBe(0);
+
+    // Verify real-adapter wiring path (default ports + TirionFixerAdapter lifecycle) without network calls
+    await expect(
+      runRealShiftCommand(
+        ["--out", join(work, "out-wiring"), "--state-dir", join(work, "state-wiring")],
+        REPO_ROOT,
+        {
+          env: {
+            SONAR_TOKEN: "sonar_secret_value_123",
+            TARGET_SONAR_KEY: "Sourjya-Saha_marked",
+            TARGET_GITHUB_TOKEN: "gh_secret_value_456",
+            TARGET_REPO_URL: "https://github.com/Sourjya-Saha/marked",
+            TIRION_BIN: "/custom/tirion",
+          },
+          sonarSnapshotter: {
+            async getProjectSnapshot() {
+              throw new Error("stop-before-network");
+            },
+          },
+          skipRepoBootstrap: true,
+        }
+      )
+    ).rejects.toThrow("stop-before-network");
+
+    // Verify ensureTargetRepoClone throws AdapterCommandError on git failure
+    await expect(
+      ensureTargetRepoClone({
+        repoUrl: "https://github.com/Sourjya-Saha/marked",
+        repoDir: join(work, "fail-clone"),
+        baseRef: "master",
+        execImpl: async () => ({
+          exitCode: 128,
+          stdout: "",
+          stderr: "fatal: repository not found",
+          durationMs: 1,
+          timedOut: false,
+        }),
+      })
+    ).rejects.toThrow("git clone --branch master");
   });
 });
