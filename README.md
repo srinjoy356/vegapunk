@@ -248,7 +248,29 @@ pnpm --filter @vegapunk/city preview
 
 Click **[Open in GitHub Codespaces](https://codespaces.new/srinjoy356/vegapunk)** (`.devcontainer/devcontainer.json` provisions Node 22, pnpm, Docker-in-Docker, and forwarded ports `5173`/`4173` with zero secrets) or run from a clean Linux/macOS clone:
 
-### Path A: Zero-Secret Judge Pull-the-Plug Test (`.devcontainer` or Local)
+### Path A: Official Real Pull-the-Plug Test (Rule 7 — Real GitHub, SonarCloud, Docker & Tirion)
+
+> **Important:** Run directly with `pnpm vegapunk shift` (not `watchdog`, which restarts too quickly for Egghead City's 15s `BLACKOUT` state to show, and not `--fake`, which is supplementary zero-secret footage only). **Real mode explicitly refuses `--step-delay-ms`.**
+
+```bash
+# Terminal 1: Start Egghead City UI at http://localhost:5173
+pnpm --filter @vegapunk/city dev
+
+# Terminal 2: Start a real shift (prints live Daemon PID on stderr; zero artificial delays)
+pnpm vegapunk shift --shift-id plug-live-01 --max-issues 1 --concurrency 1 --patrol-ticks 1 --llm-report
+
+# Terminal 3: Wait until Egghead City shows Edison FIXING or Atlas PR_OPEN, then kill the daemon abruptly
+kill -9 <DAEMON_PID>
+# Keep Egghead City visible ~15s -> .vegapunk/plug-live-01/heartbeat.json expires -> BLACKOUT
+
+# Terminal 2: Restart the exact same shift command -> restores checkpoints without duplicating the branch/PR
+pnpm vegapunk shift --shift-id plug-live-01 --max-issues 1 --concurrency 1 --patrol-ticks 1 --llm-report
+# Show in Ledger: crash_detected -> shift_resumed -> step_retried_after_crash, then show GitHub (1 branch, 1 PR)
+```
+
+### Path B: Zero-Secret Supplementary Judge Verification (`--fake` in Codespaces or Local)
+
+For judges running without API keys or GitHub/Sonar tokens (using **[Open in GitHub Codespaces](https://codespaces.new/srinjoy356/vegapunk)**):
 
 ```bash
 pnpm install --frozen-lockfile && pnpm build
@@ -256,17 +278,11 @@ pnpm vegapunk doctor                       # Verifies judgeFakeModeReady vs BYOK
 pnpm --filter @vegapunk/city dev           # Start Egghead City at http://localhost:5173
 ```
 
-In a second terminal, run the interactive pull-the-plug showcase:
-
 ```bash
-# Terminal 2: pauses cleanly between real Omega supersteps and prints the live Daemon PID
+# Terminal 2: --fake allows --step-delay-ms purely for interactive synthetic walkthroughs
 pnpm vegapunk shift --fake --clean --step-delay-ms 2500 --shift-id judge-plug
 
-# Terminal 3 (while Terminal 2 is running mid-issue): kill the daemon abruptly
-kill -9 <DAEMON_PID>
-# Watch Egghead City detect stale .vegapunk/judge-plug/heartbeat.json -> BLACKOUT after 15s
-
-# Terminal 2: resume without --clean -> restores checkpoints, logs crash_detected + shift_resumed + step_retried_after_crash, finishes 0 duplicate PRs
+# Terminal 3: kill -9 <DAEMON_PID> mid-issue, watch BLACKOUT (~15s), then resume without --clean:
 pnpm vegapunk shift --fake --shift-id judge-plug
 ```
 
@@ -278,17 +294,14 @@ pnpm vitest run packages/core/src/kill-resume.test.ts
 
 > **Explicit Real vs Synthetic Boundary (`--fake` mode):**
 > - **Real:** Omega `AgentWorkflowRunner` state machine, `.vegapunk/<shiftId>/checkpoints/*.json`, `pid-lock.ts` stale-PID detection, `heartbeat.json` blackout detection, `ledger.jsonl` atomic append/recovery, `YorkGovernor` budgets & `rule-metrics.json`, `VegapunkSatelliteRuntime` allowlists, `FileOmegaNegativeLearningStore`, `generateMorningReport` + `verifyReportHonesty` + SHA-256 `reportHashes`, and Egghead City UI rendering.
-> - **Synthetic (`synthetic: true` in every event):** `createShowcaseFakePorts()` substitutes in-memory GitHub/Sonar/Docker/Tirion ports for `VP-101`..`VP-108` so no external tokens are needed.
+> - **Synthetic (`synthetic: true` in every event):** `createShowcaseFakePorts()` substitutes in-memory GitHub/Sonar/Docker/Tirion ports for `VP-101`..`VP-108` so no external tokens are needed (supplementary only; `--step-delay-ms` is strictly prohibited in real mode).
 
-### Path B: Live BYOK Path (10-Minute Real Fix with Your Own Keys)
+### Path C: Live BYOK Setup (Real Target Fork with Your Own Keys)
 
 1. `cp .env.example .env` and fill `NVIDIA_API_KEY`, `SONAR_TOKEN`, and a fork-scoped `TARGET_GITHUB_TOKEN` (pointed at your own fork of `darkreader` or `marked` imported on SonarCloud).
 2. Run `pnpm vegapunk doctor` (`fullLiveModeReady: true`) and `pnpm vegapunk status --limit 20`.
 3. Build `vegapunk-target-runner:latest` against `.vegapunk/target-repo` (`./scripts/test-container.sh .vegapunk/target-repo`).
-4. Run a guarded 1-issue live shift:
-   ```bash
-   pnpm vegapunk shift --shift-id byok-01 --max-issues 1 --concurrency 1 --patrol-ticks 1 --no-auto-merge --llm-report
-   ```
+4. Run Path A above (`--no-auto-merge` first if dry-testing PR gating, or full auto-merge).
 
 ---
 
@@ -369,7 +382,9 @@ pnpm vitest run packages/core/src/kill-resume.test.ts
 # Watchdog crash-at-boundary simulation on fake shift
 VEGAPUNK_CRASH_AT=commit_push:before VEGAPUNK_CRASH_ISSUE=VP-101 pnpm vegapunk watchdog shift --fake --clean
 
-# Live manual pull-the-plug test: kill daemon PID mid-run and observe BLACKOUT in Egghead City after ~15s, then restart watchdog
+# Live manual pull-the-plug test (real shift, no watchdog):
+# Kill daemon PID mid-run during FIXING or PR_OPEN, observe BLACKOUT in Egghead City after ~15s,
+# then re-run the exact same `pnpm vegapunk shift ...` command to resume cleanly without duplicate PRs.
 ```
 
 ---

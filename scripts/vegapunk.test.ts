@@ -617,6 +617,14 @@ describe("scripts/vegapunk CLI", () => {
       )
     ).rejects.toThrow("stop-before-network");
 
+    // Verify --step-delay-ms is explicitly refused in real shift mode
+    await expect(
+      runRealShiftCommand(["--step-delay-ms", "2500"], REPO_ROOT)
+    ).rejects.toThrow("--step-delay-ms is refused in real mode");
+    await expect(
+      runRealShiftCommand(["--step-delay-ms=500"], REPO_ROOT)
+    ).rejects.toThrow("--step-delay-ms is refused in real mode");
+
     // Verify ensureTargetRepoClone throws AdapterCommandError on git failure
     await expect(
       ensureTargetRepoClone({

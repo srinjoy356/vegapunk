@@ -275,6 +275,9 @@ export async function runFakeShiftCommand(
 
   mkdirSync(outBase, { recursive: true });
   mkdirSync(stateDir, { recursive: true });
+  console.error(
+    `[vegapunk] Daemon PID ${process.pid} started (real mode, shiftId=${shiftId}). Kill with 'kill -9 ${process.pid}' for pull-the-plug recovery.`
+  );
 
   const policy = loadPolicyFile(repoRoot);
   const ports = createShowcaseFakePorts();
@@ -357,6 +360,11 @@ export async function runRealShiftCommand(
   repoRoot: string = process.cwd(),
   overrides: RealShiftOverrides = {}
 ): Promise<Record<string, unknown>> {
+  if (args.some((a) => a === "--step-delay-ms" || a.startsWith("--step-delay-ms="))) {
+    throw new Error(
+      "--step-delay-ms is refused in real mode (only allowed with --fake)."
+    );
+  }
   const env = overrides.env ?? process.env;
   const basePolicy = loadPolicyFile(repoRoot);
   const shiftId = getArg(args, "--shift-id") ?? buildDefaultShiftId();
@@ -403,6 +411,9 @@ export async function runRealShiftCommand(
 
   mkdirSync(outBase, { recursive: true });
   mkdirSync(stateDir, { recursive: true });
+  console.error(
+    `[vegapunk] Daemon PID ${process.pid} started (real mode, shiftId=${shiftId}). Kill with 'kill -9 ${process.pid}' for pull-the-plug recovery.`
+  );
 
   const rawIssueSource =
     overrides.ports?.issueSource ?? new SonarIssueSourceAdapter({ config: sonarConfig });

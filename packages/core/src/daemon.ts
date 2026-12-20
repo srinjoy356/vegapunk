@@ -99,6 +99,11 @@ export class VegapunkDaemon {
     this.options = options;
     if (!options.synthetic) {
       assertNoFakes(options.ports);
+      if ((options.stepDelayMs ?? 0) > 0) {
+        throw new Error(
+          "--step-delay-ms is prohibited in real shifts (only allowed when synthetic=true / --fake)."
+        );
+      }
     }
     this.ledger = LedgerWriter.open({
       shiftDir: options.shiftDir,

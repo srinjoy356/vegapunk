@@ -1293,4 +1293,33 @@ describe("core: LilithAdversarialGate (adversarial_check)", () => {
     const memEvents = readLedger(join(dir, "shift", "ledger.jsonl"));
     expect(memEvents.some((e) => e.type === "memory_updated")).toBe(true);
   });
+
+  it("refuses stepDelayMs > 0 when synthetic is false", () => {
+    const dir = makeTempDir("vp-daemon-nodelay-");
+    const nonFakePorts = createFakePorts() as unknown as Record<string, Record<PropertyKey, unknown>>;
+    const strippedPorts = Object.fromEntries(
+      Object.entries(nonFakePorts).map(([k, v]) => {
+        const clone = Object.create(Object.getPrototypeOf(v) as object) as Record<
+          PropertyKey,
+          unknown
+        >;
+        Object.assign(clone, v);
+        delete clone[Symbol.for("vegapunk.fakePort")];
+        return [k, clone];
+      })
+    ) as unknown as ReturnType<typeof createFakePorts>;
+
+    expect(
+      () =>
+        new VegapunkDaemon({
+          shiftId: "real-nodelay",
+          shiftDir: join(dir, "shift"),
+          stateDir: join(dir, "state"),
+          policy: TEST_POLICY,
+          ports: strippedPorts,
+          synthetic: false,
+          stepDelayMs: 500,
+        })
+    ).toThrow("--step-delay-ms is prohibited in real shifts");
+  });
 });
