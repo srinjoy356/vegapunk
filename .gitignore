@@ -35,17 +35,17 @@ demo/clips/
 apps/city/public/shifts/
 
 # Source art & local UI cloning / Satoru prototype workspace files (never commit)
-web/
-server/
-hooks/
+/web/
+/server/
+/hooks/
 .claude/
 .satoru/
 .preview/
-nightshift-smoke/
-pixellab/
-refs/
-raw/
-tools/
+/nightshift-smoke/
+/pixellab/
+/refs/
+/raw/
+/tools/
 CLAUDE.md
 mission.card.md
 start.cmd
