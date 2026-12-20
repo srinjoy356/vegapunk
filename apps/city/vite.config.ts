@@ -4,20 +4,17 @@ import {
   readFileSync,
   statSync,
   watch,
-  writeFileSync,
   type FSWatcher,
 } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
+import { createProviderMiddleware } from "./src/server/providerMiddleware.js";
 
 const REPO_ROOT = resolve(__dirname, "../..");
 const RUNS_DIR = resolve(REPO_ROOT, "runs");
 const STATE_ROOT = resolve(REPO_ROOT, ".vegapunk");
 const FIXTURE_LEDGER = resolve(REPO_ROOT, "fixtures/dev-ledger.jsonl");
-const ENV_PATH = resolve(REPO_ROOT, ".env");
-const ENV_EXAMPLE_PATH = resolve(REPO_ROOT, ".env.example");
-const SAFE_MODEL_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:/-";
 
 interface ShiftDescriptor {
   id: string;
@@ -169,105 +166,6 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-function sanitizeModelSlug(raw: unknown): string {
-  if (typeof raw !== "string") return "";
-  let out = "";
-  for (let i = 0; i < raw.length && out.length < 120; i += 1) {
-    const idx = SAFE_MODEL_ALPHABET.indexOf(raw[i] ?? "");
-    if (idx !== -1) {
-      out += SAFE_MODEL_ALPHABET[idx];
-    }
-  }
-  return out;
-}
-
-function readProviderSettings(): {
-  provider: "ollama" | "nvidia";
-  profile: string;
-  model: string;
-  ollamaHost: string;
-} {
-  const sourcePath = existsSync(ENV_PATH) ? ENV_PATH : ENV_EXAMPLE_PATH;
-  const raw = existsSync(sourcePath) ? readFileSync(sourcePath, "utf8") : "";
-  const kv: Record<string, string> = {};
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq <= 0) continue;
-    const key = trimmed.slice(0, eq).trim();
-    if (
-      key !== "TIRION_PROVIDER_PROFILE" &&
-      key !== "TIRION_MODEL" &&
-      key !== "OLLAMA_HOST"
-    ) {
-      continue;
-    }
-    let val = trimmed.slice(eq + 1).trim();
-    if (
-      (val.startsWith('"') && val.endsWith('"')) ||
-      (val.startsWith("'") && val.endsWith("'"))
-    ) {
-      val = val.slice(1, -1);
-    }
-    kv[key] = val;
-  }
-  const profile = kv.TIRION_PROVIDER_PROFILE || "openai_compatible";
-  const provider: "ollama" | "nvidia" = profile === "ollama" ? "ollama" : "nvidia";
-  const model =
-    kv.TIRION_MODEL ||
-    (provider === "ollama" ? "qwen3.5:9b" : "nvidia/nemotron-3.5-lightning-30b-a3b");
-  const ollamaHost = kv.OLLAMA_HOST || "http://localhost:11434";
-  return { provider, profile, model, ollamaHost };
-}
-
-function writeProviderSettings(provider: "ollama" | "nvidia", customModel?: string): {
-  provider: "ollama" | "nvidia";
-  profile: string;
-  model: string;
-  ollamaHost: string;
-} {
-  const current = readProviderSettings();
-  const safeCustom = sanitizeModelSlug(customModel);
-  const profile = provider === "ollama" ? "ollama" : "openai_compatible";
-  const model =
-    safeCustom ||
-    (provider === "ollama" ? "qwen3.5:9b" : "nvidia/nemotron-3.5-lightning-30b-a3b");
-  const ollamaHost = current.ollamaHost || "http://localhost:11434";
-
-  const baseRaw = existsSync(ENV_PATH)
-    ? readFileSync(ENV_PATH, "utf8")
-    : existsSync(ENV_EXAMPLE_PATH)
-      ? readFileSync(ENV_EXAMPLE_PATH, "utf8")
-      : "";
-  const eol = baseRaw.includes("\r\n") ? "\r\n" : "\n";
-  const updates: Record<string, string> = {
-    TIRION_PROVIDER_PROFILE: profile,
-    TIRION_MODEL: model,
-    ...(provider === "ollama" ? { OLLAMA_HOST: ollamaHost } : {}),
-  };
-  const seen = new Set<string>();
-  const lines = baseRaw.length > 0 ? baseRaw.split(/\r?\n/) : [];
-  const nextLines = lines.map((line) => {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) return line;
-    const eq = line.indexOf("=");
-    if (eq <= 0) return line;
-    const key = line.slice(0, eq).trim();
-    if (!Object.prototype.hasOwnProperty.call(updates, key)) return line;
-    seen.add(key);
-    return `${key}=${updates[key]}`;
-  });
-  for (const [key, val] of Object.entries(updates)) {
-    if (!seen.has(key)) nextLines.push(`${key}=${val}`);
-  }
-  while (nextLines.length > 0 && nextLines[nextLines.length - 1] === "") {
-    nextLines.pop();
-  }
-  writeFileSync(ENV_PATH, `${nextLines.join(eol)}${eol}`, "utf8");
-  return { provider, profile, model, ollamaHost };
-}
-
 function attachCityMiddlewares(middlewares: {
   use: (path: string, handler: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void;
 }) {
@@ -288,50 +186,7 @@ function attachCityMiddlewares(middlewares: {
     });
   });
 
-  middlewares.use("/api/provider", (req: IncomingMessage, res: ServerResponse) => {
-    if (req.method === "GET") {
-      sendJson(res, 200, readProviderSettings());
-      return;
-    }
-    if (req.method === "POST") {
-      const chunks: Buffer[] = [];
-      let total = 0;
-      let tooLarge = false;
-      req.on("data", (chunk: Buffer) => {
-        total += chunk.length;
-        if (total > 2048) {
-          tooLarge = true;
-          return;
-        }
-        chunks.push(chunk);
-      });
-      req.on("end", () => {
-        if (tooLarge) {
-          sendJson(res, 413, { error: "Payload too large" });
-          return;
-        }
-        try {
-          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
-            provider?: unknown;
-            model?: unknown;
-          };
-          if (parsed.provider !== "ollama" && parsed.provider !== "nvidia") {
-            sendJson(res, 400, { error: "Expected provider 'ollama' or 'nvidia'" });
-            return;
-          }
-          const updated = writeProviderSettings(
-            parsed.provider,
-            typeof parsed.model === "string" ? parsed.model : undefined
-          );
-          sendJson(res, 200, updated);
-        } catch {
-          sendJson(res, 400, { error: "Invalid JSON body" });
-        }
-      });
-      return;
-    }
-    sendJson(res, 405, { error: "Method not allowed" });
-  });
+  middlewares.use("/api/provider", createProviderMiddleware(REPO_ROOT));
 
   middlewares.use("/api/shift", (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");
