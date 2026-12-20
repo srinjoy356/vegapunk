@@ -216,9 +216,10 @@ export function loadSlackConfigFromEnv(
     });
   }
 
-  const apiBaseUrl = (
-    env.SLACK_API_BASE_URL?.trim() || DEFAULT_SLACK_API_BASE_URL
-  ).replace(/\/+$/, "");
+  let apiBaseUrl = env.SLACK_API_BASE_URL?.trim() || DEFAULT_SLACK_API_BASE_URL;
+  while (apiBaseUrl.endsWith("/")) {
+    apiBaseUrl = apiBaseUrl.slice(0, -1);
+  }
 
   return {
     enabled: true,
