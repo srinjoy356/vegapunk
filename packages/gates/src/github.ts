@@ -309,6 +309,59 @@ export class GitHubApiClient {
     }
   }
 
+  async addIssueComment(prNumber: number, body: string): Promise<void> {
+    const url = this.repoUrl(`/issues/${prNumber}/comments`);
+    await requestJson<unknown>({
+      adapter: "GitHub",
+      method: "POST",
+      url,
+      headers: {
+        ...this.buildHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ body }),
+      timeoutMs: this.config.timeoutMs,
+      fetchImpl: this.fetchImpl,
+      secrets: [this.config.token],
+    });
+  }
+
+  async updatePullRequestState(prNumber: number, state: "open" | "closed"): Promise<void> {
+    const url = this.repoUrl(`/pulls/${prNumber}`);
+    await requestJson<unknown>({
+      adapter: "GitHub",
+      method: "PATCH",
+      url,
+      headers: {
+        ...this.buildHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ state }),
+      timeoutMs: this.config.timeoutMs,
+      fetchImpl: this.fetchImpl,
+      secrets: [this.config.token],
+    });
+  }
+
+  async deleteBranch(branch: string): Promise<void> {
+    const encodedRef = branch
+      .split("/")
+      .map((seg) => encodeURIComponent(seg))
+      .join("/");
+    const url = this.repoUrl(`/git/refs/heads/${encodedRef}`);
+    await requestJson<unknown>({
+      adapter: "GitHub",
+      method: "DELETE",
+      url,
+      headers: this.buildHeaders(),
+      timeoutMs: this.config.timeoutMs,
+      fetchImpl: this.fetchImpl,
+      secrets: [this.config.token],
+      allowNotFound: true,
+      allowEmpty: true,
+    });
+  }
+
   async getRefHealth(ref: string): Promise<{
     ciGreen: boolean;
     sonarGateOk: boolean;
@@ -617,6 +670,27 @@ export class GitHubScmAdapter implements ScmPort {
       throw new AdapterConfigError("Pull request label must not be empty.");
     }
     await this.client.addLabels(prNumber, [cleanLabel]);
+  }
+
+  async closePullRequest(
+    prNumber: number,
+    options?: {
+      branch?: string;
+      comment?: string;
+      deleteBranch?: boolean;
+    }
+  ): Promise<void> {
+    const pr = await this.client.getPullRequest(prNumber);
+    if (options?.comment && options.comment.trim().length > 0) {
+      await this.client.addIssueComment(prNumber, options.comment.trim());
+    }
+    if (pr.state === "open") {
+      await this.client.updatePullRequestState(prNumber, "closed");
+    }
+    const targetBranch = options?.branch ?? pr.headBranch;
+    if (options?.deleteBranch && targetBranch && targetBranch !== this.client.defaultBranch) {
+      await this.client.deleteBranch(targetBranch);
+    }
   }
 
   async revertMerged(prNumber: number): Promise<PullRequest> {

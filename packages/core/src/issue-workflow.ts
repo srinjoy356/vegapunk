@@ -595,16 +595,44 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
               evidence: { expectedFile: issue.file },
             };
 
-        const passed = testsGate.status === "pass" && scopeGate.status === "pass";
-        const attemptGates = [testsGate, scopeGate];
-        for (const gate of attemptGates) {
+        const localCorePassed = testsGate.status === "pass" && scopeGate.status === "pass";
+        const extraGates = deps.extraGates ?? [];
+        const extraResults: GateResult[] = [];
+
+        if (localCorePassed && extraGates.length > 0) {
+          emitHandoff(
+            issue.key,
+            runAttempt,
+            "pythagoras",
+            extraGates.some((g) => g.id === "adversarial_check") ? "lilith" : "pythagoras",
+            "Local tests & scope green; handing off for adversarial diff review before push"
+          );
+          for (const extraGate of extraGates) {
+            const res = await extraGate.run({ issue, worktree, prNumber: 0, policy });
+            extraResults.push(res);
+            const gateCost = res.evidence?.costUsd;
+            if (typeof gateCost === "number" && gateCost > 0) {
+              recordAuxLlmSpend(
+                res.gateId === "adversarial_check" ? "lilith" : "pythagoras",
+                issue.key,
+                runAttempt,
+                gateCost
+              );
+            }
+          }
+        }
+
+        const attemptGates = [testsGate, scopeGate, ...extraResults];
+        const readyForPr =
+          localCorePassed && !extraResults.some((g) => g.status === "fail");
+        for (const gate of [testsGate, scopeGate]) {
           ledger.append({
             subject: `${issue.key}:${gate.gateId}`,
             attempt: runAttempt,
             agent: "pythagoras",
             type: "gate_result",
             issueKey: issue.key,
-            ...(passed && gate.gateId === "scope_ok"
+            ...(readyForPr && extraResults.length === 0 && gate.gateId === "scope_ok"
               ? { state: "VERIFIED" as const }
               : {}),
             message: `Gate ${gate.gateId}: ${gate.status} (${gate.reason})`,
@@ -619,9 +647,23 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
               : {}),
           });
         }
+        for (let idx = 0; idx < extraResults.length; idx += 1) {
+          const gate = extraResults[idx]!;
+          const isLastExtra = idx === extraResults.length - 1;
+          ledger.append({
+            subject: `${issue.key}:${gate.gateId}`,
+            attempt: runAttempt,
+            agent: gate.gateId === "adversarial_check" ? "lilith" : "pythagoras",
+            type: "gate_result",
+            issueKey: issue.key,
+            ...(readyForPr && isLastExtra ? { state: "VERIFIED" as const } : {}),
+            message: `Gate ${gate.gateId}: ${gate.status} (${gate.reason})`,
+            data: { gate },
+          });
+        }
 
         return {
-          localPassed: passed,
+          localPassed: readyForPr,
           gates: attemptGates,
           hasInconclusive: attemptGates.some((g) => g.status === "inconclusive"),
           failureOutput: after?.failureOutput,
@@ -729,12 +771,15 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       }
 
       if (check.localPassed) {
+        const finalReviewer = (deps.extraGates ?? []).some((g) => g.id === "adversarial_check")
+          ? "lilith"
+          : "pythagoras";
         emitHandoff(
           issue.key,
           attempt,
-          "pythagoras",
+          finalReviewer,
           "atlas",
-          "Docker tests & scope_ok green; handing off to Atlas for branch push & PR"
+          "Local tests, scope_ok & adversarial review cleared; handing off to Atlas for branch push & PR"
         );
       }
       await emitStepCompleted(issue.key, "local_checks", attempt);
@@ -875,7 +920,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       policy: "object",
       attempt: "number",
     },
-    async ({ issue, worktree, prNumber, localPassed, localGates, policy, attempt }) => {
+    async ({ issue, worktree: _worktree, prNumber, localPassed, localGates, policy: _policy, attempt }) => {
       maybeInjectCrash("sonar_gate", "before", issue.key);
       emitStepStarted(issue.key, "sonar_gate", attempt);
 
@@ -972,41 +1017,16 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
                 evidence: { resolvedIssueKeys: gateStatus.resolvedIssueKeys },
               };
 
-      const extraResults: GateResult[] = [];
-      if ((deps.extraGates ?? []).length > 0) {
-        emitHandoff(
-          issue.key,
-          attempt,
-          "pythagoras",
-          "lilith",
-          `PR #${prNumber} Sonar gates evaluated; handing off for adversarial diff review`
-        );
-      }
-      for (const extraGate of deps.extraGates ?? []) {
-        const res = await extraGate.run({ issue, worktree, prNumber, policy });
-        extraResults.push(res);
-        const gateCost = res.evidence?.costUsd;
-        if (typeof gateCost === "number" && gateCost > 0) {
-          recordAuxLlmSpend(
-            res.gateId === "adversarial_check" ? "lilith" : "pythagoras",
-            issue.key,
-            attempt,
-            gateCost
-          );
-        }
-      }
-
       const allGates = [
         ...localGates,
         sonarGateResult,
         issueResolvedResult,
-        ...extraResults,
       ];
-      for (const g of [sonarGateResult, issueResolvedResult, ...extraResults]) {
+      for (const g of [sonarGateResult, issueResolvedResult]) {
         ledger.append({
           subject: `${issue.key}:${g.gateId}`,
           attempt,
-          agent: g.gateId === "adversarial_check" ? "lilith" : "pythagoras",
+          agent: "pythagoras",
           type: "gate_result",
           issueKey: issue.key,
           message: `Gate ${g.gateId}: ${g.status} (${g.reason})`,
@@ -1018,9 +1038,9 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       emitHandoff(
         issue.key,
         attempt,
-        (deps.extraGates ?? []).some((g) => g.id === "adversarial_check") ? "lilith" : "pythagoras",
+        "pythagoras",
         "york",
-        "Evidence collected; handing off to York for policy disposition"
+        "SonarQube PR evidence collected; handing off to York for policy disposition"
       );
 
       await emitStepCompleted(issue.key, "sonar_gate", attempt);
@@ -1166,6 +1186,11 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         finalState = "REJECTED";
         if (prNumber !== null) {
           await ports.scm.labelPullRequest(prNumber, "vegapunk-rejected");
+          await ports.scm.closePullRequest?.(prNumber, {
+            branch,
+            comment: `Closed automatically by Vegapunk after gate rejection (${decision.reasons.join("; ").slice(0, 400)}).`,
+            deleteBranch: true,
+          });
         }
         ledger.append({
           subject: issue.key,

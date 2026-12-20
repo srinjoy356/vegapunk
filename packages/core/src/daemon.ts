@@ -420,21 +420,28 @@ export class VegapunkDaemon {
           : undefined;
       const triage = selectBatchWithReport(openIssues, handledKeys, remainingCap, {
         skipTestPaths: this.options.policy.skipTestPaths ?? true,
+        allowedFileExtensions: this.options.policy.allowedFileExtensions,
         blockedRules,
         measuredStatsByRule,
         minRoiDebtPerUsd: this.options.policy.minRoiDebtPerUsd,
       });
       const batch = triage.selected;
 
-      if (batch.length > 0 || triage.skippedTestFiles > 0 || triage.skippedBlockedRules > 0) {
+      if (
+        batch.length > 0 ||
+        triage.skippedTestFiles > 0 ||
+        triage.skippedNonCodeFiles > 0 ||
+        triage.skippedBlockedRules > 0
+      ) {
         this.ledger.append({
           subject: `batch-${this.ledger.currentSeq() + 1}`,
           agent: "shaka",
           type: "batch_selected",
-          message: `Shaka queued ${batch.length} issues (skipped ${triage.skippedTestFiles} test/fixture, ${triage.skippedBlockedRules} blocked/memory)`,
+          message: `Shaka queued ${batch.length} issues (skipped ${triage.skippedTestFiles} test/fixture, ${triage.skippedNonCodeFiles} non-code, ${triage.skippedBlockedRules} blocked/memory)`,
           data: {
             issueKeys: batch.map((i) => i.key),
             skippedTestFiles: triage.skippedTestFiles,
+            skippedNonCodeFiles: triage.skippedNonCodeFiles,
             skippedBlockedRules: triage.skippedBlockedRules,
             skippedLowRoi: triage.skippedLowRoi,
             memorySkippedRules,

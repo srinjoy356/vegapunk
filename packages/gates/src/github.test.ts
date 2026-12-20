@@ -463,4 +463,45 @@ describe("github scm adapter", () => {
       rmSync(sandbox, { recursive: true, force: true });
     }
   });
+
+  it("posts comment, closes rejected PR, and deletes remote head branch", async () => {
+    const calls: Array<{ method: string; url: string; body?: string }> = [];
+    const fetchImpl: FetchLike = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      calls.push({ method, url, body: typeof init?.body === "string" ? init.body : undefined });
+      if (method === "GET" && url.endsWith("/pulls/42")) {
+        return jsonResponse({
+          number: 42,
+          html_url: "https://github.com/Sourjya-Saha/marked/pull/42",
+          state: "open",
+          merged: false,
+          head: { ref: "vegapunk/VP-42" },
+        });
+      }
+      if (method === "POST" && url.endsWith("/issues/42/comments")) {
+        return jsonResponse({ id: 99 }, 201);
+      }
+      if (method === "PATCH" && url.endsWith("/pulls/42")) {
+        return jsonResponse({ number: 42, state: "closed" });
+      }
+      if (method === "DELETE" && url.endsWith("/git/refs/heads/vegapunk/VP-42")) {
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const scm = new GitHubScmAdapter({ config: TEST_GH_CONFIG, fetchImpl });
+    await scm.closePullRequest(42, {
+      branch: "vegapunk/VP-42",
+      comment: "Closed after gate rejection.",
+      deleteBranch: true,
+    });
+    expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
+      "GET /repos/Sourjya-Saha/marked/pulls/42",
+      "POST /repos/Sourjya-Saha/marked/issues/42/comments",
+      "PATCH /repos/Sourjya-Saha/marked/pulls/42",
+      "DELETE /repos/Sourjya-Saha/marked/git/refs/heads/vegapunk/VP-42",
+    ]);
+  });
 });

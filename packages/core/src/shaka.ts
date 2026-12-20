@@ -25,6 +25,8 @@ const SEVERITY_RANK: Readonly<Record<string, number>> = {
 export interface TriageOptions {
   /** Skip test/spec/fixture files unless explicitly included (default true). */
   skipTestPaths?: boolean;
+  /** File extensions allowed for automated fixes (defaults to TS/JS source files). */
+  allowedFileExtensions?: readonly string[];
   /** Rules excluded by policy or Omega negative learning memory. */
   blockedRules?: ReadonlySet<string> | readonly string[];
   /** Measured per-rule historical ledger stats for this target project. */
@@ -43,10 +45,22 @@ export interface IssueRoiMetric {
 export interface TriageBatchReport {
   selected: SonarIssue[];
   skippedTestFiles: number;
+  skippedNonCodeFiles: number;
   skippedBlockedRules: number;
   skippedLowRoi: number;
   roiByKey: Record<string, IssueRoiMetric>;
 }
+
+export const DEFAULT_ALLOWED_FILE_EXTENSIONS: readonly string[] = [
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".mts",
+  ".cts",
+];
 
 const TEST_OR_FIXTURE_PATH_RE =
   /(?:^|\/)(?:test|tests|__tests__|specs?|fixtures?|__mocks__)(?:\/|$)|\.(?:test|spec)\.[a-z0-9]+$|\.html?$/i;
@@ -55,6 +69,28 @@ const TEST_OR_FIXTURE_PATH_RE =
 export function isTestOrFixturePath(filePath: string): boolean {
   const normalized = filePath.replaceAll("\\", "/").replace(/^\.\//, "");
   return TEST_OR_FIXTURE_PATH_RE.test(normalized);
+}
+
+/** Returns true when `filePath` matches an allowed source extension (normalized lowercase with leading dot). */
+export function hasAllowedFileExtension(
+  filePath: string,
+  allowedExtensions: readonly string[] = DEFAULT_ALLOWED_FILE_EXTENSIONS
+): boolean {
+  if (allowedExtensions.length === 0) {
+    return true;
+  }
+  const normalized = filePath.replaceAll("\\", "/").trim().toLowerCase();
+  const baseName = normalized.split("/").pop() ?? normalized;
+  const dotIdx = baseName.lastIndexOf(".");
+  if (dotIdx <= 0 || dotIdx === baseName.length - 1) {
+    return false;
+  }
+  const ext = baseName.slice(dotIdx);
+  return allowedExtensions.some((candidate) => {
+    const clean = candidate.trim().toLowerCase();
+    const withDot = clean.startsWith(".") ? clean : `.${clean}`;
+    return withDot === ext;
+  });
 }
 
 /**
@@ -388,6 +424,7 @@ export function selectBatchWithReport(
   options: TriageOptions = {}
 ): TriageBatchReport {
   const skipTestPaths = options.skipTestPaths ?? true;
+  const allowedExtensions = options.allowedFileExtensions ?? DEFAULT_ALLOWED_FILE_EXTENSIONS;
   const blocked =
     options.blockedRules instanceof Set
       ? options.blockedRules
@@ -395,6 +432,7 @@ export function selectBatchWithReport(
   const minRoi = options.minRoiDebtPerUsd ?? 0;
 
   let skippedTestFiles = 0;
+  let skippedNonCodeFiles = 0;
   let skippedBlockedRules = 0;
   let skippedLowRoi = 0;
   const roiByKey: Record<string, IssueRoiMetric> = {};
@@ -406,6 +444,10 @@ export function selectBatchWithReport(
     }
     if (skipTestPaths && isTestOrFixturePath(issue.file)) {
       skippedTestFiles += 1;
+      continue;
+    }
+    if (!hasAllowedFileExtension(issue.file, allowedExtensions)) {
+      skippedNonCodeFiles += 1;
       continue;
     }
     if (blocked.has(issue.rule)) {
@@ -456,6 +498,7 @@ export function selectBatchWithReport(
   return {
     selected,
     skippedTestFiles,
+    skippedNonCodeFiles,
     skippedBlockedRules,
     skippedLowRoi,
     roiByKey,

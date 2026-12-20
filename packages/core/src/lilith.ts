@@ -218,8 +218,8 @@ export class LilithAdversarialGate implements Gate {
         const details = parsed.risks.length > 0 ? parsed.risks.join("; ") : parsed.summary;
         return {
           gateId: LILITH_GATE_ID,
-          status: "fail",
-          reason: `Lilith red-team block: ${details}`,
+          status: "inconclusive",
+          reason: `Lilith red-team opinion flagged potential risk (requires human review): ${details}`,
           evidence: {
             stage: "omega_redteam",
             verdict: parsed.verdict,

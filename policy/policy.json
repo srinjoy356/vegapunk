@@ -7,6 +7,7 @@
   "maxChangedLines": 40,
   "maxFixAttempts": 3,
   "skipTestPaths": true,
+  "allowedFileExtensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
   "blockedRules": ["typescript:S9383"],
   "negativeMemoryThreshold": 2,
   "negativeMemoryDecayDays": 7,

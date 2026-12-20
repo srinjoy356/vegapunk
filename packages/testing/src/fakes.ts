@@ -189,6 +189,7 @@ export class FakeScm implements ScmPort {
     openPullRequest: 0,
     mergePullRequest: 0,
     labelPullRequest: 0,
+    closePullRequest: 0,
     revertMerged: 0,
   };
   private mainHealth: { ciGreen: boolean; sonarGateOk: boolean } = {
@@ -275,6 +276,33 @@ export class FakeScm implements ScmPort {
     if (!existing.includes(label)) {
       existing.push(label);
       this.labelsByPr.set(prNumber, existing);
+    }
+  }
+
+  async closePullRequest(
+    prNumber: number,
+    options?: {
+      branch?: string;
+      comment?: string;
+      deleteBranch?: boolean;
+    }
+  ): Promise<void> {
+    this.callCounts.closePullRequest += 1;
+    const pr = this.prsByNumber.get(prNumber);
+    if (!pr) {
+      return;
+    }
+    if (pr.state === "open") {
+      const closed: PullRequest = { ...pr, state: "closed" };
+      this.prsByBranch.set(pr.headBranch, closed);
+      this.prsByNumber.set(prNumber, closed);
+    }
+    const targetBranch = options?.branch ?? pr.headBranch;
+    if (options?.deleteBranch && targetBranch) {
+      const idx = this.pushedBranches.indexOf(targetBranch);
+      if (idx !== -1) {
+        this.pushedBranches.splice(idx, 1);
+      }
     }
   }
 

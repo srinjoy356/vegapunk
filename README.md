@@ -43,12 +43,12 @@ Every satellite runs under its own explicit runtime `AgentSpec` tool allowlist e
 
 | Satellite | Module(s) | Tool Allowlist (`AgentSpec`) | Deterministic vs LLM Breakdown |
 | --- | --- | --- | --- |
-| **Shaka** | `packages/core/src/shaka.ts`, `memory.ts`, `packages/contract/src/decide.ts` | `vp_claim`, `vp_explain_decision` (reads Sonar/Omega memory; **cannot edit, run tests, or merge**) | **Deterministic:** neutral cold-start + ledger-measured per-rule ROI (`rule-metrics.json`), `skipTestPaths`, decaying `FileOmegaNegativeLearningStore` (`>= 2` rejections / `7d`), final `decide()`. **Optional LLM:** rationale text only (`explainDecisionWithShakaDetailed`, `tools: []`) |
+- **Shaka** | `packages/core/src/shaka.ts`, `memory.ts`, `packages/contract/src/decide.ts` | `vp_claim`, `vp_explain_decision` (reads Sonar/Omega memory; **cannot edit, run tests, or merge**) | **Deterministic:** `skipTestPaths`, source code `allowedFileExtensions` (`.ts`/`.tsx`/`.js` — skips stylesheets/docs), neutral cold-start + ledger-measured per-rule ROI (`rule-metrics.json`), decaying `FileOmegaNegativeLearningStore` (`>= 2` rejections / `7d`), final `decide()`. **Optional LLM:** rationale text only (`explainDecisionWithShakaDetailed`, `tools: []`) |
 | **Edison** | `packages/core/src/tirion-fixer.ts`, `crew-specs.ts` | `vp_prepare_wt`, `vp_fix` | **Headless Tirion LLM (`nvidia/nemotron-3.5-lightning-30b-a3b`)** inside isolated git worktrees via Omega `SubagentSupervisor` + `LocalSandbox` (`inheritEnv: false`) |
 | **Pythagoras** | `packages/gates/src/test-runner.ts`, `gates.ts`, `pr-gates.ts`, `core/src/issue-workflow.ts` | `vp_local_checks`, `vp_sonar_gate`, `vp_synthesize_feedback` | **Deterministic gates:** baseline & post-edit `--network=none` Docker test suite, `scope_ok`, SonarCloud PR gate polling. **Optional LLM:** concise retry feedback summary (`synthesizePythagorasFeedbackWithOmega`) fed back to Edison |
-| **Lilith** | `packages/core/src/lilith.ts` | `vp_adversarial_check` | **Deterministic:** diff scan for skipped tests, `@ts-ignore`/`eslint-disable`, `eval`, leaked secrets. **Optional LLM (`fail-closed`):** Omega diff & adversarial audit (`inconclusive` on agent error/bad JSON — never auto-passes) |
+| **Lilith** | `packages/core/src/lilith.ts` | `vp_adversarial_check` | **Runs inside `vp_local_checks` before PR push:** deterministic diff scan for skipped tests, `@ts-ignore`/`eslint-disable`, `eval`, leaked secrets (`fail` -> feeds Edison retry); subjective Omega LLM audit returns `inconclusive` (`NEEDS_HUMAN` PR) on flagged risks instead of hard-rejecting green PRs |
 | **York** | `packages/core/src/york.ts` | `vp_decide`, `vp_record` | **Pure deterministic code:** tracks **all** LLM spend (Edison + Shaka/Pythagoras/Lilith), per-rule metrics, pacing caps (`maxUsd`, `maxTirionRuns`, `shiftHours`), and emergency kill-switch |
-| **Atlas** | `packages/core/src/daemon.ts`, `packages/gates/src/github.ts` | `vp_commit_push`, `vp_open_pr`, `vp_merge_or_queue`, `vp_patrol_main` | **Pure deterministic code:** the only satellite with git commit/push, PR open, squash-merge, and post-merge `main`/`master` revert authority |
+| **Atlas** | `packages/core/src/daemon.ts`, `packages/gates/src/github.ts` | `vp_commit_push`, `vp_open_pr`, `vp_merge_or_queue`, `vp_patrol_main` | **Pure deterministic code:** pushes only after local gates clear, opens/merges PRs, closes rejected PRs + deletes stale branches, and reverts post-merge if `main`/`master` turns red |
 | **Punk Records & Report** | `packages/ledger/src/index.ts`, `packages/report/src/generator.ts` | Ledger & report pipeline | **Pure deterministic storage + guarded flavor:** `isCompliantSatelliteNote` rejects numerals/`$`/`%`/quantifiers/`once..no`/outcome contradictions (falls back deterministically), `verifyReportHonesty` matches ledger numbers, and SHA-256 `reportHashes` (`markdownSha256`, `htmlSha256`, `discordSha256`) are saved in `report_written` |
 
 ### Monorepo Layout
@@ -259,7 +259,7 @@ pnpm --filter @vegapunk/city dev
 # Terminal 2: Start a real shift (prints live Daemon PID on stderr; zero artificial delays)
 pnpm vegapunk shift --shift-id plug-live-01 --max-issues 1 --concurrency 1 --patrol-ticks 1 --llm-report
 
-# Terminal 3: Wait until Egghead City shows Edison FIXING or Atlas PR_OPEN, then kill the daemon abruptly
+# Terminal 3: Wait until Egghead City shows PR_OPEN (or Sonar gate polling), then kill the daemon abruptly so restart proves branch/PR deduplication
 kill -9 <DAEMON_PID>
 # Keep Egghead City visible ~15s -> .vegapunk/plug-live-01/heartbeat.json expires -> BLACKOUT
 

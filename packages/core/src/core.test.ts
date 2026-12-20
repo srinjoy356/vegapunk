@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { echoModel } from "@future-agi/omega-core";
 import {
   FakePortInRealShiftError,
+  type Gate,
   type Policy,
   type SonarIssue,
 } from "@vegapunk/contract";
@@ -979,7 +980,8 @@ describe("core: LilithAdversarialGate (adversarial_check)", () => {
       ),
     });
     const blockRes = await blockGate.run({ issue: sampleIssue, worktree: wt, policy: TEST_POLICY });
-    expect(blockRes.status).toBe("fail");
+    expect(blockRes.status).toBe("inconclusive");
+    expect(blockRes.evidence.verdict).toBe("BLOCK");
 
     const unsureGate = new LilithAdversarialGate({
       provider: makeLilithProvider(
@@ -1219,6 +1221,15 @@ describe("core: LilithAdversarialGate (adversarial_check)", () => {
           effortMinutes: 5,
         },
         {
+          key: "STYLE-1",
+          rule: "css:S9442",
+          type: "BUG",
+          severity: "CRITICAL",
+          file: "src/ui/popup/style.less",
+          message: "grid",
+          effortMinutes: 5,
+        },
+        {
           key: "PRICEY",
           rule: "ts:pricey-win",
           type: "CODE_SMELL",
@@ -1242,6 +1253,7 @@ describe("core: LilithAdversarialGate (adversarial_check)", () => {
       { measuredStatsByRule: stats }
     );
     expect(triage.skippedTestFiles).toBe(1);
+    expect(triage.skippedNonCodeFiles).toBe(1);
     expect(triage.selected.map((i) => i.key)).toEqual(["CHEAP", "PRICEY"]);
 
     // End-to-end daemon archives ESLint conflict to Omega memory + logs memory_updated
@@ -1321,5 +1333,107 @@ describe("core: LilithAdversarialGate (adversarial_check)", () => {
           stepDelayMs: 500,
         })
     ).toThrow("--step-delay-ms is prohibited in real shifts");
+  });
+
+  it("retries deterministic Lilith violations before push, routes LLM doubts to NEEDS_HUMAN, and closes rejected PRs", async () => {
+    // 1. Deterministic Lilith fail triggers Edison retry BEFORE push (0 rejected PRs created)
+    const dir = makeTempDir("vp-lilith-prepush-");
+    const portsRetry = createFakePorts([sampleIssue]);
+    let fixCalls = 0;
+    let diffCalls = 0;
+    const prePushLilith: Gate = {
+      id: "adversarial_check",
+      async run() {
+        diffCalls += 1;
+        return diffCalls === 1
+          ? {
+              gateId: "adversarial_check",
+              status: "fail",
+              reason: "Lilith blocked unsafe diff patterns: Introduced eslint-disable suppression",
+              evidence: { stage: "deterministic", costUsd: 0.01 },
+            }
+          : {
+              gateId: "adversarial_check",
+              status: "pass",
+              reason: "Clean diff",
+              evidence: { stage: "deterministic", costUsd: 0.01 },
+            };
+      },
+    };
+    portsRetry.fixer = {
+      fake: true,
+      async fix(req) {
+        fixCalls += 1;
+        return { ok: true, summary: `Fix ${req.attempt}`, costUsd: 0.05 };
+      },
+    };
+    const retryDaemon = new VegapunkDaemon({
+      shiftId: "lilith-prepush",
+      shiftDir: join(dir, "shift-retry"),
+      stateDir: join(dir, "state-retry"),
+      policy: { ...TEST_POLICY, concurrency: 1, maxFixAttempts: 3 },
+      ports: portsRetry,
+      synthetic: true,
+      extraGates: [prePushLilith],
+      heartbeatIntervalMs: 0,
+      gatePollIntervalMs: 1,
+      patrolTicks: 0,
+    });
+    const retrySummary = await retryDaemon.run();
+    expect(retrySummary.outcomes[0]?.finalState).toBe("MERGED");
+    expect(fixCalls).toBe(2);
+    expect(portsRetry.scm.snapshot().prs).toHaveLength(1);
+
+    // 2. Subjective LLM opinion ("inconclusive") opens PR and routes to NEEDS_HUMAN instead of hard REJECT
+    const portsHuman = createFakePorts([sampleIssue]);
+    const llmDoubtLilith: Gate = {
+      id: "adversarial_check",
+      async run() {
+        return {
+          gateId: "adversarial_check",
+          status: "inconclusive",
+          reason: "Lilith red-team opinion flagged potential risk (requires human review)",
+          evidence: { stage: "omega_redteam", verdict: "BLOCK" },
+        };
+      },
+    };
+    const humanDaemon = new VegapunkDaemon({
+      shiftId: "lilith-human",
+      shiftDir: join(dir, "shift-human"),
+      stateDir: join(dir, "state-human"),
+      policy: { ...TEST_POLICY, concurrency: 1 },
+      ports: portsHuman,
+      synthetic: true,
+      extraGates: [llmDoubtLilith],
+      heartbeatIntervalMs: 0,
+      gatePollIntervalMs: 1,
+      patrolTicks: 0,
+    });
+    const humanSummary = await humanDaemon.run();
+    expect(humanSummary.outcomes[0]?.finalState).toBe("NEEDS_HUMAN");
+    expect(portsHuman.scm.snapshot().labels[101]).toContain("needs-human");
+
+    // 3. Downstream Sonar REJECT closes PR and deletes remote branch cleanly
+    const portsReject = createFakePorts([sampleIssue]);
+    portsReject.quality.setPrGate(101, {
+      status: "ERROR",
+      resolvedIssueKeys: [],
+      newIssueKeys: ["NEW-1"],
+    });
+    const rejectDaemon = new VegapunkDaemon({
+      shiftId: "reject-cleanup",
+      shiftDir: join(dir, "shift-rej"),
+      stateDir: join(dir, "state-rej"),
+      policy: { ...TEST_POLICY, concurrency: 1 },
+      ports: portsReject,
+      synthetic: true,
+      heartbeatIntervalMs: 0,
+      gatePollIntervalMs: 1,
+      patrolTicks: 0,
+    });
+    const rejectSummary = await rejectDaemon.run();
+    expect(rejectSummary.outcomes[0]?.finalState).toBe("REJECTED");
+    expect(portsReject.scm.snapshot().prs[0]?.state).toBe("closed");
+    expect(portsReject.scm.snapshot().pushedBranches).toEqual([]);
   });
 });

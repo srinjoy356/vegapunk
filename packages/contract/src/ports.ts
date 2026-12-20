@@ -88,6 +88,14 @@ export interface ScmPort extends FakeTagged {
   ): Promise<PullRequest>;
   mergePullRequest(prNumber: number): Promise<void>;
   labelPullRequest(prNumber: number, label: string): Promise<void>;
+  closePullRequest?(
+    prNumber: number,
+    options?: {
+      branch?: string;
+      comment?: string;
+      deleteBranch?: boolean;
+    }
+  ): Promise<void>;
   revertMerged(prNumber: number): Promise<PullRequest>;
   mainStatus(): Promise<{ ciGreen: boolean; sonarGateOk: boolean }>;
 }

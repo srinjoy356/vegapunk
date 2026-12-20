@@ -653,6 +653,7 @@ export async function runStatusCommand(
   }
   const triage = selectBatchWithReport(openIssues, new Set(), limit, {
     skipTestPaths: policy?.skipTestPaths ?? true,
+    allowedFileExtensions: policy?.allowedFileExtensions,
     blockedRules,
     measuredStatsByRule: memory.getMeasuredStatsForProject(sonarConfig.projectKey),
     minRoiDebtPerUsd: policy?.minRoiDebtPerUsd,
@@ -670,6 +671,7 @@ export async function runStatusCommand(
     triageFilter: {
       fetchedOpenCount: openIssues.length,
       skippedTestFiles: triage.skippedTestFiles,
+      skippedNonCodeFiles: triage.skippedNonCodeFiles,
       skippedBlockedOrMemoryRules: triage.skippedBlockedRules,
       eligibleSrcCount: triage.selected.length,
     },
