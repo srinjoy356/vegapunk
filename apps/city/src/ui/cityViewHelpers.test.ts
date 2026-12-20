@@ -1,0 +1,126 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  BUILDING_DISPLAY,
+  buildApiUrl,
+  buildReportSatelliteCards,
+  buildStaticShiftLedgerUrl,
+  buildStaticShiftMetaUrl,
+  cleanSatNoteText,
+  countLogsByAgent,
+  filterAndReverseLogs,
+  formatBuildingLabel,
+  formatShortTime,
+  issueAccentColor,
+  ledgerTypeStyle,
+  parseJsonlEvents,
+  parseStaticReplayManifest,
+  sanitizeShiftId,
+  toUiEvent,
+} from "./cityViewHelpers.js";
+
+describe("city: cityViewHelpers", () => {
+  it("sanitizes shift IDs and constructs API/static URLs safely", () => {
+    expect(sanitizeShiftId("real-check-01/../../etc")).toBe("real-check-01....etc");
+    expect(sanitizeShiftId("!!!")).toBe("default");
+    expect(buildApiUrl("shift", "night 01")).toBe("./api/shift?shift=night01");
+    expect(buildApiUrl("stream", "night-01", 42.9)).toBe(
+      "./api/stream?shift=night-01&lastSeq=42"
+    );
+    expect(buildStaticShiftLedgerUrl("night-01")).toBe("./shifts/night-01.jsonl");
+    expect(buildStaticShiftMetaUrl("night-01")).toBe("./shifts/night-01.meta.json");
+  });
+
+  it("parses static replay manifest objects and arrays defensively", () => {
+    const fromArray = parseStaticReplayManifest([
+      {
+        id: "official-night-01",
+        source: "runs",
+        eventCount: 120,
+        updatedAt: "2026-12-21T06:00:00Z",
+        hasHeartbeat: false,
+        hasReport: true,
+        hasSonarEvidence: true,
+      },
+      { id: "" },
+    ]);
+    expect(fromArray).toHaveLength(1);
+    expect(fromArray[0]?.id).toBe("official-night-01");
+
+    const fromObj = parseStaticReplayManifest({
+      shifts: [{ id: "pull-plug", source: "fixtures", eventCount: 12 }],
+    });
+    expect(fromObj[0]?.source).toBe("fixtures");
+    expect(parseStaticReplayManifest("invalid")).toEqual([]);
+  });
+
+  it("parses JSONL ignoring torn trailing lines and projects fixture events into UI state", () => {
+    const fixtureRaw = readFileSync(
+      resolve(process.cwd(), "fixtures/dev-ledger.jsonl"),
+      "utf8"
+    );
+    const events = parseJsonlEvents(`${fixtureRaw}\n{"corrupt":true`);
+    expect(events.length).toBeGreaterThan(10);
+
+    const uiEvents = events.map(toUiEvent);
+    expect(uiEvents.some((e) => e.type === "shift_started" && e.payload?.shift)).toBe(true);
+    expect(uiEvents.some((e) => e.type === "batch_selected" && typeof e.payload?.total === "number")).toBe(
+      true
+    );
+
+    const lilithEvent = toUiEvent({
+      v: 1,
+      id: "s:k:gate_result:1",
+      seq: 99,
+      ts: "2026-12-20T12:00:00+05:30",
+      shiftId: "s",
+      agent: "lilith",
+      type: "gate_result",
+      issueKey: "K1",
+      message: "Lilith gate passed",
+      data: {
+        gate: { gateId: "adversarial_check", status: "pass", reason: "Clean diff" },
+      },
+      evidence: { debtMinutes: 10 },
+    });
+    expect(lilithEvent.payload?.tier).toBe(2);
+    expect(lilithEvent.payload?.debt_minutes).toBe(10);
+
+    const cards = buildReportSatelliteCards(events, {
+      shaka: "**Triaged** `K1` cleanly.",
+    });
+    expect(cards).toHaveLength(6);
+    expect(cards[0]?.text).toBe("Triaged K1 cleanly.");
+    expect(cleanSatNoteText("C:\\Users\\Demo\\.vegapunk\\wt\\s1\\k1\\file.ts fixed")).toBe(
+      "file.ts fixed"
+    );
+  });
+
+  it("formats buildings, timestamps, colors, badge styles, and ledger log filters", () => {
+    expect(BUILDING_DISPLAY.shaka_dome).toBe("Shaka Dome");
+    expect(formatBuildingLabel("shaka_dome")).toBe("Shaka Dome");
+    expect(formatBuildingLabel("unknown_zone")).toBe("UNKNOWN ZONE");
+    expect(formatShortTime("2026-12-20T21:15:30+05:30")).toBe("21:15:30");
+    expect(issueAccentColor("MERGED")).toBe("#34d399");
+    expect(issueAccentColor("NEEDS_HUMAN")).toBe("#fbbf24");
+    expect(issueAccentColor("REJECTED")).toBe("#f43f5e");
+    expect(issueAccentColor("FIXING")).toBe("#38bdf8");
+
+    expect(ledgerTypeStyle("pr_merged")["--px-type-border"]).toBe("#10b981");
+    expect(ledgerTypeStyle("crash_detected")["--px-type-border"]).toBe("#f43f5e");
+    expect(ledgerTypeStyle("pr_opened")["--px-type-border"]).toBe("#00d9ff");
+    expect(ledgerTypeStyle("budget_update")["--px-type-border"]).toBe("#f59e0b");
+    expect(ledgerTypeStyle("agent_handoff")["--px-type-border"]).toBe("#a855f7");
+    expect(ledgerTypeStyle("other")["--px-type-border"]).toBe("#334155");
+
+    const logs = [
+      { agent: "shaka", seq: 1 },
+      { agent: "edison", seq: 2 },
+      { agent: "shaka", seq: 3 },
+    ];
+    expect(countLogsByAgent(logs)).toEqual({ all: 3, shaka: 2, edison: 1 });
+    expect(filterAndReverseLogs(logs, "all").map((l) => l.seq)).toEqual([3, 2, 1]);
+    expect(filterAndReverseLogs(logs, "shaka").map((l) => l.seq)).toEqual([3, 1]);
+  });
+});

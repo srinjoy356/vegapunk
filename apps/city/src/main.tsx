@@ -8,13 +8,28 @@ import type { CityState, HeartbeatSnapshot } from "./state/types.js";
 import EggheadCity from "./ui/EggheadCity.js";
 import ShiftAudioPlayer from "./ui/ShiftAudioPlayer.js";
 import { AGENTS } from "./ui/city-theme.js";
+import {
+  buildApiUrl,
+  buildReportSatelliteCards,
+  buildStaticShiftLedgerUrl,
+  buildStaticShiftMetaUrl,
+  countLogsByAgent,
+  filterAndReverseLogs,
+  formatBuildingLabel,
+  formatShortTime,
+  issueAccentColor,
+  ledgerTypeStyle,
+  parseJsonlEvents,
+  parseStaticReplayManifest,
+  toUiEvent,
+  type ShiftListItem,
+} from "./ui/cityViewHelpers.js";
 import { deriveCitySnapshot } from "./ui/officeEngine.js";
 import { ROLE_PNG, UI_PNG } from "./ui/uiAssets.js";
 import type {
   AgentId,
   BuildingId as UiBuildingId,
   Hooks,
-  LedgerEvent as UiLedgerEvent,
 } from "./ui/city-types.js";
 
 const STEP_TO_UI_BUILDING: Record<string, UiBuildingId> = {
@@ -33,103 +48,6 @@ const STEP_TO_UI_BUILDING: Record<string, UiBuildingId> = {
 type CityTab = "Office" | "Issues" | "Gates" | "Ledger" | "Report";
 const TABS: CityTab[] = ["Office", "Issues", "Gates", "Ledger", "Report"];
 
-const SAFE_SHIFT_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
-
-function sanitizeShiftId(raw: string): string {
-  let out = "";
-  for (let i = 0; i < raw.length; i += 1) {
-    const idx = SAFE_SHIFT_ALPHABET.indexOf(raw[i] ?? "");
-    if (idx !== -1) {
-      out += SAFE_SHIFT_ALPHABET[idx];
-    }
-  }
-  return out.length > 0 ? out : "default";
-}
-
-function buildApiUrl(endpoint: "shift" | "stream", shiftId: string, lastSeq?: number): string {
-  const safeShift = sanitizeShiftId(shiftId);
-  if (endpoint === "stream") {
-    const seq =
-      typeof lastSeq === "number" && Number.isFinite(lastSeq)
-        ? Math.max(0, Math.trunc(lastSeq))
-        : 0;
-    return `./api/stream?shift=${safeShift}&lastSeq=${seq}`;
-  }
-  return `./api/shift?shift=${safeShift}`;
-}
-
-interface ShiftListItem {
-  id: string;
-  source: "runs" | "fixtures";
-  eventCount: number;
-  updatedAt: string;
-  hasHeartbeat: boolean;
-  hasReport: boolean;
-  hasSonarEvidence: boolean;
-}
-
-function parseJsonlEvents(raw: string): ContractLedgerEvent[] {
-  const events: ContractLedgerEvent[] = [];
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const parsed = safeParseLedgerEvent(JSON.parse(trimmed));
-      if (parsed.success) {
-        events.push(parsed.data);
-      }
-    } catch {
-      // Ignore torn/malformed trailing lines
-    }
-  }
-  return events;
-}
-
-function toUiEvent(ev: ContractLedgerEvent): UiLedgerEvent {
-  const gate = ev.data?.gate as { gateId?: string; status?: string; reason?: string } | undefined;
-  const payload: Record<string, unknown> = { ...(ev.data ?? {}) };
-  if (ev.type === "shift_started" || ev.type === "shift_resumed") {
-    payload.shift = ev.shiftId;
-  }
-  if (ev.type === "batch_selected" && Array.isArray(ev.data?.issueKeys)) {
-    payload.total = ev.data.issueKeys.length;
-  }
-  if (ev.evidence?.debtMinutes !== undefined) {
-    payload.debt_minutes = ev.evidence.debtMinutes;
-  }
-  if (gate?.status !== undefined) {
-    payload.passed = gate.status === "pass";
-    payload.gateId = gate.gateId;
-    payload.gateReason = gate.reason;
-    if (gate.gateId === "adversarial_check" || ev.agent === "lilith") {
-      payload.tier = 2;
-    }
-  }
-  if (ev.type === "budget_update") {
-    // Prefer cumulative usdSpent over per-issue evidence.costUsd
-    payload.spent = ev.data?.usdSpent ?? ev.evidence?.costUsd ?? 0;
-    const capUsd =
-      typeof ev.data?.capUsd === "number"
-        ? ev.data.capUsd
-        : typeof ev.data?.maxUsd === "number"
-          ? ev.data.maxUsd
-          : undefined;
-    if (capUsd !== undefined) {
-      payload.cap = capUsd;
-    }
-  }
-
-  return {
-    seq: ev.seq,
-    ts: ev.ts,
-    type: ev.type,
-    agent: ev.agent === "system" ? undefined : (ev.agent as AgentId),
-    issue: ev.issueKey,
-    step: typeof ev.data?.stepId === "string" ? ev.data.stepId : undefined,
-    payload,
-  };
-}
-
 const CITY_HOOKS: Hooks = {
   buildingForEvent: (e) => {
     if (e.step && STEP_TO_UI_BUILDING[e.step]) {
@@ -139,49 +57,6 @@ const CITY_HOOKS: Hooks = {
   },
   buildingForAgent: (a) => AGENTS[a]?.home ?? "shaka_dome",
 };
-
-const BUILDING_DISPLAY: Record<string, string> = {
-  shaka_dome: "Shaka Dome",
-  edison_workshop: "Edison Workshop",
-  pythagoras_lab: "Pythagoras Lab",
-  mainland_gate: "Mainland Gate",
-  sonarqube_harbor: "SonarQube Harbor",
-  punk_records: "Punk Records",
-  york_vault: "York Vault",
-  atlas_dock: "Atlas Dock",
-};
-
-function formatBuildingLabel(id: string): string {
-  return BUILDING_DISPLAY[id] ?? id.replace(/_/g, " ").toUpperCase();
-}
-
-function formatShortTime(ts: string): string {
-  const m = /T(\d{2}:\d{2}:\d{2})/.exec(ts);
-  return m?.[1] ?? ts;
-}
-
-function issueAccentColor(state: string): string {
-  if (state === "MERGED") return "#34d399";
-  if (state === "NEEDS_HUMAN") return "#fbbf24";
-  if (state === "REJECTED" || state === "ROLLED_BACK") return "#f43f5e";
-  return "#38bdf8";
-}
-
-function ledgerTypeStyle(type: string): CSSProperties {
-  if (type === "pr_merged" || type === "gate_result") {
-    return { "--px-type-border": "#10b981", "--px-type-bg": "#06231c", "--px-type-fg": "#6ee7b7" } as CSSProperties;
-  }
-  if (type === "rollback" || type === "crash_detected") {
-    return { "--px-type-border": "#f43f5e", "--px-type-bg": "#2b0916", "--px-type-fg": "#fda4af" } as CSSProperties;
-  }
-  if (type === "fix_started" || type === "fix_produced" || type === "pr_opened") {
-    return { "--px-type-border": "#00d9ff", "--px-type-bg": "#071f33", "--px-type-fg": "#7dd3fc" } as CSSProperties;
-  }
-  if (type === "budget_update") {
-    return { "--px-type-border": "#f59e0b", "--px-type-bg": "#241805", "--px-type-fg": "#fcd34d" } as CSSProperties;
-  }
-  return { "--px-type-border": "#334155", "--px-type-bg": "#0d1526", "--px-type-fg": "#cbd5e1" } as CSSProperties;
-}
 
 function IssuesScreen({ cityState }: { cityState: CityState }) {
   const drones = Object.values(cityState.drones);
@@ -610,19 +485,12 @@ function LedgerScreen({ cityState }: { cityState: CityState }) {
 
   useDismissibleMenu(menuOpen, () => setMenuOpen(false), dropdownRef);
 
-  const counts = useMemo(() => {
-    const map: Record<string, number> = { all: cityState.logs.length };
-    for (const l of cityState.logs) {
-      map[l.agent] = (map[l.agent] ?? 0) + 1;
-    }
-    return map;
-  }, [cityState.logs]);
+  const counts = useMemo(() => countLogsByAgent(cityState.logs), [cityState.logs]);
 
-  const filtered = useMemo(() => {
-    const rev = [...cityState.logs].reverse();
-    if (filterAgent === "all") return rev;
-    return rev.filter((l) => l.agent === filterAgent);
-  }, [cityState.logs, filterAgent]);
+  const filtered = useMemo(
+    () => filterAndReverseLogs(cityState.logs, filterAgent),
+    [cityState.logs, filterAgent]
+  );
 
   const currentOpt =
     LEDGER_FILTER_OPTIONS.find((o) => o.id === filterAgent) ?? LEDGER_FILTER_OPTIONS[0]!;
@@ -774,16 +642,6 @@ function downloadTextFile(filename: string, content: string, mimeType: string): 
   URL.revokeObjectURL(url);
 }
 
-function cleanSatNoteText(raw: string): string {
-  return raw
-    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-z]*\n?/gi, "").replace(/```/g, "").trim())
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/[A-Za-z]:\\[^\s]+?\\.vegapunk\\wt\\[^\\]+\\[^\\]+\\/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function ReportScreen({
   events,
   sonarEvidence,
@@ -808,28 +666,10 @@ function ReportScreen({
   const s = report.summary;
   const needsHumanRows = s.issues.filter((i) => i.finalState === "NEEDS_HUMAN");
   const mergedRows = s.issues.filter((i) => i.finalState === "MERGED");
-  const crewIds: AgentId[] = ["shaka", "edison", "pythagoras", "lilith", "york", "atlas"];
-  const satellites = crewIds.map((id) => {
-    const agentEvents = events.filter((ev) => ev.agent === id);
-    const latest = agentEvents[agentEvents.length - 1];
-    const fromReport = satelliteNotes?.[id];
-    const rawFallback = latest?.message ?? latest?.type ?? "activity";
-    const cleanedFallback = cleanSatNoteText(rawFallback);
-    const text = fromReport
-      ? cleanSatNoteText(fromReport)
-      : agentEvents.length === 0
-        ? "Standing by — no ledger actions assigned during this shift."
-        : cleanedFallback;
-    return {
-      id,
-      text,
-      count: agentEvents.length,
-      isSignedOff: Boolean(fromReport),
-      latestType: latest?.type ?? null,
-      latestTs: latest?.ts ?? null,
-      latestIssueKey: latest?.issueKey ?? null,
-    };
-  });
+  const satellites = useMemo(
+    () => buildReportSatelliteCards(events, satelliteNotes),
+    [events, satelliteNotes]
+  );
 
   const handleCopyDiscord = async () => {
     try {
@@ -1328,6 +1168,21 @@ function App() {
       }
 
       try {
+        const manifestRes = await fetch("./shifts/index.json");
+        if (manifestRes.ok) {
+          const manifestShifts = parseStaticReplayManifest(await manifestRes.json());
+          if (!cancelled && manifestShifts.length > 0) {
+            setShifts(manifestShifts);
+            setSelectedShiftId(manifestShifts[0]!.id);
+            setStreamMode("file");
+            return;
+          }
+        }
+      } catch {
+        // Ignore absent multi-run static manifest
+      }
+
+      try {
         const res = await fetch("./ledger.scrubbed.jsonl");
         if (!res.ok) return;
         const parsed = parseJsonlEvents(await res.text());
@@ -1348,6 +1203,44 @@ function App() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (streamMode !== "file" || !selectedShiftId || shifts.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const ledgerRes = await fetch(buildStaticShiftLedgerUrl(selectedShiftId));
+        if (!ledgerRes.ok || cancelled) return;
+        const parsed = parseJsonlEvents(await ledgerRes.text());
+        let nextSonar: SonarBeforeAfterEvidence | null = null;
+        let nextNotes: Partial<Record<AgentId, string>> | null = null;
+        try {
+          const metaRes = await fetch(buildStaticShiftMetaUrl(selectedShiftId));
+          if (metaRes.ok) {
+            const meta = (await metaRes.json()) as {
+              sonarEvidence?: SonarBeforeAfterEvidence | null;
+              satelliteNotes?: Partial<Record<AgentId, string>> | null;
+            };
+            nextSonar = meta.sonarEvidence ?? null;
+            nextNotes = meta.satelliteNotes ?? null;
+          }
+        } catch {
+          // Optional static meta file
+        }
+        if (cancelled || parsed.length === 0) return;
+        setAllEvents(parsed);
+        setCursor(parsed.length);
+        setHeartbeat(null);
+        setSonarEvidence(nextSonar);
+        setSatelliteNotes(nextNotes);
+      } catch {
+        // Ignore missing static file
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedShiftId, streamMode, shifts.length]);
 
   useEffect(() => {
     if (streamMode === "file" || !selectedShiftId) return;
