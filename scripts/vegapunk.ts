@@ -275,9 +275,6 @@ export async function runFakeShiftCommand(
 
   mkdirSync(outBase, { recursive: true });
   mkdirSync(stateDir, { recursive: true });
-  console.error(
-    `[vegapunk] Daemon PID ${process.pid} started (real mode, shiftId=${shiftId}). Kill with 'kill -9 ${process.pid}' for pull-the-plug recovery.`
-  );
 
   const policy = loadPolicyFile(repoRoot);
   const ports = createShowcaseFakePorts();
