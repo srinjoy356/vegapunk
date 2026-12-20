@@ -1,0 +1,25 @@
+{
+  "name": "Vegapunk Night Shift (Judge Codespace)",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "version": "latest"
+    }
+  },
+  "forwardPorts": [5173, 4173],
+  "portsAttributes": {
+    "5173": {
+      "label": "Egghead City (Live UI)",
+      "onAutoForward": "openBrowser"
+    },
+    "4173": {
+      "label": "Egghead City (Static Preview)"
+    }
+  },
+  "postCreateCommand": "corepack enable && pnpm install --frozen-lockfile && pnpm build",
+  "customizations": {
+    "vscode": {
+      "extensions": ["dbaeumer.vscode-eslint"]
+    }
+  }
+}

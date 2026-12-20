@@ -12,6 +12,7 @@ import {
   ensureTargetRepoClone,
   loadLocalEnv,
   runCli,
+  runDoctorCommand,
   runRealShiftCommand,
   runScrubCommand,
   runSnapshotCommand,
@@ -87,6 +88,11 @@ describe("scripts/vegapunk CLI", () => {
 
     const reportMd = readFileSync(join(outDir, "report.md"), "utf8");
     expect(reportMd).toContain("cli-test");
+    const events = readLedger(join(outDir, "ledger.jsonl"));
+    const reportEv = events.find((e) => e.type === "report_written");
+    expect((reportEv?.data?.reportHashes as Record<string, unknown> | undefined)?.markdownSha256).toMatch(
+      /^[a-f0-9]{64}$/
+    );
 
     const codeReport = await runCli(
       ["report", "--shift-id", "cli-test", "--out", outDir],
@@ -623,5 +629,27 @@ describe("scripts/vegapunk CLI", () => {
         }),
       })
     ).rejects.toThrow("git clone --branch master");
+  });
+
+  it("reports environment readiness in runDoctorCommand without exposing env secrets", async () => {
+    const doc = await runDoctorCommand(
+      REPO_ROOT,
+      {
+        NVIDIA_API_KEY: "nvapi-secret-xyz",
+        SONAR_TOKEN: "sonar-secret-xyz",
+      },
+      async ({ command }) => ({
+        exitCode: command === "git" ? 0 : 1,
+        stdout: command === "git" ? "git version 2.45.0" : "",
+        stderr: command === "git" ? "" : "not found",
+        durationMs: 1,
+        timedOut: false,
+      })
+    );
+    expect(doc.exitCode).toBe(0);
+    expect(doc.report.judgeFakeModeReady).toBe(true);
+    expect(doc.report.fullLiveModeReady).toBe(false);
+    expect(JSON.stringify(doc.report)).not.toContain("nvapi-secret-xyz");
+    expect(JSON.stringify(doc.report)).not.toContain("sonar-secret-xyz");
   });
 });

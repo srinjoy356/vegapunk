@@ -5,8 +5,43 @@ import type {
   MorningReportOptions,
   MorningReportOutput,
   MorningReportSummary,
+  ReportHonestyAudit,
+  ReportSatelliteKey,
   SonarBeforeAfterEvidence,
 } from "./types.js";
+
+const BANNED_NUMBER_WORDS_RE =
+  /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|once|twice|thrice|double|triple|half|dozen|none|no)\b/i;
+
+const CONTRADICTORY_OUTCOME_CLAIM_RE =
+  /\b(?:everything\s+merged|all\s+(?:issues|fixes|prs)\s+(?:merged|passed)|flawless|zero\s+failures|without\s+a\s+hitch|completely\s+clean|every\s+gate\s+passed)\b/i;
+
+/** Returns true if an LLM satellite note violates the zero-number / outcome-honesty policy. */
+export function isCompliantSatelliteNote(
+  note: string,
+  summary: MorningReportSummary
+): boolean {
+  const trimmed = note.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (/[0-9$%]/.test(trimmed)) {
+    return false;
+  }
+  if (BANNED_NUMBER_WORDS_RE.test(trimmed)) {
+    return false;
+  }
+  const hasUnmergedOrFault =
+    summary.rejected > 0 ||
+    summary.rolledBack > 0 ||
+    summary.needsHuman > 0 ||
+    summary.crashes > 0 ||
+    summary.merged === 0;
+  if (hasUnmergedOrFault && CONTRADICTORY_OUTCOME_CLAIM_RE.test(trimmed)) {
+    return false;
+  }
+  return true;
+}
 
 function dedupeEvents(events: readonly LedgerEvent[]): LedgerEvent[] {
   const seen = new Set<string>();
@@ -266,25 +301,35 @@ export function generateMorningReport(
   const needsHumanRows = s.issues.filter((i) => i.finalState === "NEEDS_HUMAN");
   const mergedRows = s.issues.filter((i) => i.finalState === "MERGED");
 
-  const notes = {
-    shaka:
-      options.satelliteNotes?.shaka ??
-      `Triaged ${s.attempted} issues; ${s.merged} cleared all evidence gates and ${s.needsHuman} await your review.`,
-    edison:
-      options.satelliteNotes?.edison ??
-      `Dispatched Tirion fixes in isolated worktrees across ${s.attempted} issues.`,
-    pythagoras:
-      options.satelliteNotes?.pythagoras ??
-      `Verified tests and SonarQube PR gates; rejected ${s.rejected} fix(es) that failed checks.`,
-    york:
-      options.satelliteNotes?.york ??
-      `Shift spend tracked at $${s.costUsd.toFixed(2)} with ${s.debtMinutesBurned}m of tech debt burned.`,
-    atlas:
-      options.satelliteNotes?.atlas ??
-      `Patrolled main post-merge; executed ${s.rolledBack} rollback(s).`,
-    lilith:
-      options.satelliteNotes?.lilith ??
-      `Perimeter & security policy enforced (${s.needsHuman} sensitive item(s) held for human sign-off).`,
+  const deterministicNotes: Record<ReportSatelliteKey, string> = {
+    shaka: `Triaged ${s.attempted} issues; ${s.merged} cleared all evidence gates and ${s.needsHuman} await your review.`,
+    edison: `Dispatched Tirion fixes in isolated worktrees across ${s.attempted} issues.`,
+    pythagoras: `Verified tests and SonarQube PR gates; rejected ${s.rejected} fix(es) that failed checks.`,
+    york: `Shift spend tracked at $${s.costUsd.toFixed(2)} with ${s.debtMinutesBurned}m of tech debt burned.`,
+    atlas: `Patrolled main post-merge; executed ${s.rolledBack} rollback(s).`,
+    lilith: `Perimeter & security policy enforced (${s.needsHuman} sensitive item(s) held for human sign-off).`,
+  };
+
+  const sanitizedSatellites: ReportSatelliteKey[] = [];
+  const pickNote = (key: ReportSatelliteKey): string => {
+    const candidate = options.satelliteNotes?.[key];
+    if (candidate === undefined) {
+      return deterministicNotes[key];
+    }
+    if (isCompliantSatelliteNote(candidate, s)) {
+      return candidate.trim();
+    }
+    sanitizedSatellites.push(key);
+    return deterministicNotes[key];
+  };
+
+  const notes: Record<ReportSatelliteKey, string> = {
+    shaka: pickNote("shaka"),
+    edison: pickNote("edison"),
+    pythagoras: pickNote("pythagoras"),
+    york: pickNote("york"),
+    atlas: pickNote("atlas"),
+    lilith: pickNote("lilith"),
   };
 
   const sonarMarkdown = buildSonarMarkdownSection(options.sonarEvidence);
@@ -475,5 +520,61 @@ export function generateMorningReport(
     html,
     discordMessage: discordLines.join("\n"),
     ...(options.sonarEvidence ? { sonarEvidence: options.sonarEvidence } : {}),
+    ...(sanitizedSatellites.length > 0 ? { sanitizedSatellites } : {}),
+  };
+}
+
+/**
+ * Audits a generated MorningReportOutput against raw ledger events, confirming every
+ * numeric figure matches ledger aggregates and required headline figures appear verbatim.
+ */
+export function verifyReportHonesty(
+  report: MorningReportOutput,
+  rawEvents: readonly LedgerEvent[]
+): ReportHonestyAudit {
+  const expected = buildReportSummary(rawEvents);
+  const mismatches: string[] = [];
+
+  const numericFields: Array<
+    [
+      keyof Pick<
+        MorningReportSummary,
+        | "attempted"
+        | "merged"
+        | "needsHuman"
+        | "rejected"
+        | "rolledBack"
+        | "crashes"
+        | "retriesAfterCrash"
+        | "debtMinutesBurned"
+        | "costUsd"
+      >,
+      string,
+    ]
+  > = [
+    ["attempted", `- **Attempted:** ${expected.attempted}`],
+    ["merged", `- **Merged (evidence-gated):** ${expected.merged}`],
+    ["needsHuman", `- **Needs You:** ${expected.needsHuman}`],
+    ["rejected", `- **Rejected by Verifier:** ${expected.rejected}`],
+    ["rolledBack", `- **Rolled Back:** ${expected.rolledBack}`],
+    ["debtMinutesBurned", `- **Tech Debt Burned:** ${expected.debtMinutesBurned}m`],
+    ["costUsd", `- **Cost:** $${expected.costUsd.toFixed(2)}`],
+  ];
+
+  for (const [field, expectedLine] of numericFields) {
+    if (report.summary[field] !== expected[field]) {
+      mismatches.push(
+        `Summary mismatch for ${field}: got ${String(report.summary[field])}, expected ${String(expected[field])}`
+      );
+    }
+    if (!report.markdown.includes(expectedLine)) {
+      mismatches.push(`Markdown missing ledger-backed figure line: ${expectedLine}`);
+    }
+  }
+
+  return {
+    verified: mismatches.length === 0,
+    mismatches,
+    sanitizedSatellites: report.sanitizedSatellites ?? [],
   };
 }

@@ -52,6 +52,8 @@ export const EVENT_TYPES = [
   "report_written",
   "shift_ended",
   "chaos_injected",
+  "agent_handoff",
+  "memory_updated",
 ] as const;
 
 export const EventTypeSchema = z.enum(EVENT_TYPES);

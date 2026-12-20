@@ -15,19 +15,26 @@ import {
   LilithAdversarialGate,
   LockHeldError,
   TirionFixerAdapter,
+  UnauthorizedSatelliteToolError,
   VegapunkDaemon,
+  VegapunkOmegaMemory,
+  VegapunkSatelliteRuntime,
   YorkGovernor,
   acquirePidLock,
   auditDiffDeterministically,
   buildTirionPrompt,
   explainDecisionWithShaka,
+  explainDecisionWithShakaDetailed,
   formatPrBody,
   generateSatelliteNotesWithOmega,
+  isTestOrFixturePath,
   parseTirionResultJson,
   readWorktreeUnifiedDiff,
   releasePidLock,
   runWithWatchdog,
   selectBatch,
+  selectBatchWithReport,
+  synthesizePythagorasFeedbackWithOmega,
 } from "./index.js";
 
 const tempDirs: string[] = [];
@@ -987,8 +994,8 @@ describe("core: LilithAdversarialGate (adversarial_check)", () => {
       provider: makeLilithProvider("lilith-bad", "not-json"),
     });
     const fallbackRes = await badJsonGate.run({ issue: sampleIssue, worktree: wt, policy: TEST_POLICY });
-    expect(fallbackRes.status).toBe("pass");
-    expect(fallbackRes.evidence.llmReviewed).toBe(false);
+    expect(fallbackRes.status).toBe("inconclusive");
+    expect(fallbackRes.evidence.verdict).toBe("ERROR");
   });
 
   it("emits agent='lilith' ledger events when wired as extraGate in workflow", async () => {
@@ -1091,5 +1098,199 @@ describe("core: LilithAdversarialGate (adversarial_check)", () => {
     const events = readLedger(join(dir, "shift", "ledger.jsonl"));
     expect(events.some((e) => e.agent === "lilith" && e.type === "gate_result")).toBe(true);
     expect(events.some((e) => e.type === "pr_merged")).toBe(true);
+    expect(events.some((e) => e.type === "agent_handoff")).toBe(true);
+  });
+
+  it("enforces runtime per-satellite tool allowlists via effectiveAgentTools and tracks aux LLM spend", async () => {
+    const runtime = new VegapunkSatelliteRuntime("nvidia/nemotron-3.5-lightning-30b-a3b");
+    const contracts = runtime.summarizeContracts();
+    expect(contracts).toHaveLength(6);
+    expect(contracts.find((c) => c.agentId === "york")?.kind).toBe("deterministic");
+
+    await expect(runtime.invoke("shaka", "vp_merge_or_queue", {})).rejects.toBeInstanceOf(
+      UnauthorizedSatelliteToolError
+    );
+    await expect(runtime.invoke("edison", "vp_sonar_gate", {})).rejects.toBeInstanceOf(
+      UnauthorizedSatelliteToolError
+    );
+
+    const dir = makeTempDir("vp-aux-york-");
+    const gov = YorkGovernor.open(dir, "aux-test", TEST_POLICY, new Date("2026-12-20T00:00:00Z"));
+    const afterLlm = gov.recordLlmSpend(0.25, new Date("2026-12-20T00:01:00Z"));
+    expect(afterLlm.usdSpent).toBeCloseTo(0.25);
+    expect(afterLlm.tirionRuns).toBe(0);
+
+    const synth = await synthesizePythagorasFeedbackWithOmega({
+      issue: sampleIssue,
+      failureSummary: "no-void error in src/helpers.ts",
+      provider: echoModel("pyth-echo"),
+    });
+    expect(synth.hint).toContain("Echo:");
+
+    const detailed = await explainDecisionWithShakaDetailed({
+      issue: sampleIssue,
+      gateResults: [],
+      decision: { decision: "NEEDS_HUMAN", reasons: ["No gates"] },
+      provider: echoModel("shaka-det"),
+    });
+    expect(detailed.rationale).toContain("Echo:");
+  });
+
+  it("ranks observed rules by measured ROI, skips test files cleanly, and decays negative memory conflicts", async () => {
+    const dir = makeTempDir("vp-omega-mem-");
+    const memory = VegapunkOmegaMemory.forStateDir(join(dir, "s1"), {
+      conflictThreshold: 2,
+      decayDays: 7,
+    });
+
+    expect(isTestOrFixturePath("test/specs/new/a.html")).toBe(true);
+    expect(isTestOrFixturePath("src/helpers.ts")).toBe(false);
+
+    // Record 1 conflict: below threshold (2), must NOT skip yet
+    await memory.recordRuleConflict({
+      projectKey: "org/repo",
+      rule: "typescript:S9383",
+      baseModel: "model-a",
+      reason: "ESLint no-void error",
+      issueKey: "K1",
+      costUsd: 0.4,
+      recordedAt: "2026-12-20T00:00:00.000Z",
+    });
+    const firstCheck = await memory.shouldSkipRule({
+      projectKey: "org/repo",
+      rule: "typescript:S9383",
+      baseModel: "model-a",
+      now: new Date("2026-12-20T01:00:00.000Z"),
+    });
+    expect(firstCheck.skip).toBe(false);
+    expect(firstCheck.activeConflictCount).toBe(1);
+
+    // Record 2nd conflict: reaches threshold (2) -> skips within decay window
+    await memory.recordRuleConflict({
+      projectKey: "org/repo",
+      rule: "typescript:S9383",
+      baseModel: "model-a",
+      reason: "ESLint no-void error",
+      issueKey: "K2",
+      costUsd: 0.4,
+      recordedAt: "2026-12-20T02:00:00.000Z",
+    });
+    const secondCheck = await memory.shouldSkipRule({
+      projectKey: "org/repo",
+      rule: "typescript:S9383",
+      baseModel: "model-a",
+      now: new Date("2026-12-21T00:00:00.000Z"),
+    });
+    expect(secondCheck.skip).toBe(true);
+
+    // After decay window (> 7 days) or on a different model, entry expires cleanly
+    const decayedCheck = await memory.shouldSkipRule({
+      projectKey: "org/repo",
+      rule: "typescript:S9383",
+      baseModel: "model-a",
+      now: new Date("2026-12-29T00:00:00.000Z"),
+    });
+    expect(decayedCheck.skip).toBe(false);
+
+    // Measured rule costs drive triage ranking neutrally for unseen vs measured high-ROI rules
+    memory.recordRuleOutcome({
+      projectKey: "org/repo",
+      rule: "ts:cheap-win",
+      merged: true,
+      costUsd: 0.05,
+    });
+    memory.recordRuleOutcome({
+      projectKey: "org/repo",
+      rule: "ts:pricey-win",
+      merged: true,
+      costUsd: 0.45,
+    });
+    const stats = memory.getMeasuredStatsForProject("org/repo");
+
+    const triage = selectBatchWithReport(
+      [
+        {
+          key: "TEST-1",
+          rule: "Web:S5256",
+          type: "BUG",
+          severity: "MAJOR",
+          file: "test/specs/foo.html",
+          message: "table",
+          effortMinutes: 5,
+        },
+        {
+          key: "PRICEY",
+          rule: "ts:pricey-win",
+          type: "CODE_SMELL",
+          severity: "MAJOR",
+          file: "src/b.ts",
+          message: "b",
+          effortMinutes: 10,
+        },
+        {
+          key: "CHEAP",
+          rule: "ts:cheap-win",
+          type: "CODE_SMELL",
+          severity: "MAJOR",
+          file: "src/a.ts",
+          message: "a",
+          effortMinutes: 10,
+        },
+      ],
+      new Set(),
+      10,
+      { measuredStatsByRule: stats }
+    );
+    expect(triage.skippedTestFiles).toBe(1);
+    expect(triage.selected.map((i) => i.key)).toEqual(["CHEAP", "PRICEY"]);
+
+    // End-to-end daemon archives ESLint conflict to Omega memory + logs memory_updated
+    const ports = createFakePorts([
+      {
+        key: "MEM-1",
+        rule: "ts:S9383",
+        type: "BUG",
+        severity: "MAJOR",
+        file: "src/x.ts",
+        message: "promises",
+        effortMinutes: 5,
+      },
+    ]);
+    ports.fixer = {
+      fake: true,
+      async fix() {
+        return { ok: true, summary: "wrapped void", costUsd: 0.08 };
+      },
+    };
+    ports.testRunner = {
+      fake: true,
+      async run(_wt, label) {
+        return label === "before"
+          ? { passed: true, total: 10, failed: 0, durationMs: 5 }
+          : {
+              passed: false,
+              total: 10,
+              failed: 1,
+              durationMs: 5,
+              failureOutput: "ESLint no-void error",
+            };
+      },
+    };
+    const memDaemon = new VegapunkDaemon({
+      shiftId: "mem-live",
+      shiftDir: join(dir, "shift"),
+      stateDir: join(dir, "state"),
+      policy: { ...TEST_POLICY, concurrency: 1, maxFixAttempts: 1 },
+      ports,
+      synthetic: true,
+      projectKey: "org/repo",
+      memory,
+      heartbeatIntervalMs: 0,
+      patrolTicks: 0,
+    });
+    const memOut = await memDaemon.run();
+    expect(memOut.outcomes[0]?.finalState).toBe("REJECTED");
+    const memEvents = readLedger(join(dir, "shift", "ledger.jsonl"));
+    expect(memEvents.some((e) => e.type === "memory_updated")).toBe(true);
   });
 });

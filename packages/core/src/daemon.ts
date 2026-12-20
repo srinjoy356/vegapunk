@@ -14,12 +14,15 @@ import {
   writeHeartbeat,
 } from "@vegapunk/ledger";
 import { listCheckpoints } from "./checkpoint.js";
+import { VegapunkSatelliteRuntime } from "./crew-specs.js";
 import {
   runOrResumeIssueWorkflow,
   type IssueWorkflowOutcome,
+  type ShakaExplainerOutput,
 } from "./issue-workflow.js";
+import { VegapunkOmegaMemory } from "./memory.js";
 import { acquirePidLock, releasePidLock } from "./pid-lock.js";
-import { selectBatch } from "./shaka.js";
+import { selectBatchWithReport } from "./shaka.js";
 import { YorkGovernor } from "./york.js";
 
 export interface ShiftDaemonOptions {
@@ -35,20 +38,33 @@ export interface ShiftDaemonOptions {
   gatePollIntervalMs?: number;
   gatePollMaxAttempts?: number;
   heartbeatIntervalMs?: number;
+  stepDelayMs?: number;
+  memory?: VegapunkOmegaMemory;
+  projectKey?: string;
+  fixerModelId?: string;
   /** Optional stale-session sweep callback (e.g. TirionFixerAdapter.sweepStaleSessions). */
   onBootSweep?: () => Promise<void>;
   /** Optional patrol cycles after queue empties (0 = exit once queue drains, Infinity = run until budget/window or stop()). */
   patrolTicks?: number;
+  /** Optional Pythagoras LLM failure-synthesis hook (`tools: []`). */
+  pythagorasFeedbackSynthesizer?: (params: {
+    issue: SonarIssue;
+    failureSummary: string;
+  }) => Promise<{ hint: string | null; costUsd: number }>;
   /** Optional Shaka LLM decision explanation hook (must hold zero SCM tools). */
   shakaExplainer?: (params: {
     issue: SonarIssue;
     gateResults: readonly import("@vegapunk/contract").GateResult[];
     decision: import("@vegapunk/contract").DecisionOutcome;
-  }) => Promise<string | undefined>;
+  }) => Promise<ShakaExplainerOutput>;
   /** Register SIGINT/SIGTERM graceful stop handlers during `run()` (default true). */
   handleSignals?: boolean;
   /** Optional hook called at shift end to generate report artifacts. */
-  onShiftEnd?: (summary: ShiftRunSummary) => Promise<{ reportPaths?: string[] } | void>;
+  onShiftEnd?: (summary: ShiftRunSummary) => Promise<{
+    reportPaths?: string[];
+    reportHashes?: Record<string, string>;
+    sanitizedSatellites?: string[];
+  } | void>;
 }
 
 export interface ShiftRunSummary {
@@ -235,6 +251,15 @@ export class VegapunkDaemon {
     );
     const existingEvents = readLedger(this.ledger.ledgerPath);
     const isRestart = existingEvents.length > 0 || lock.recoveredFromCrash;
+    const crewContracts = new VegapunkSatelliteRuntime(this.options.fixerModelId).summarizeContracts();
+    const memory =
+      this.options.memory ??
+      (this.options.projectKey
+        ? VegapunkOmegaMemory.forStateDir(this.options.stateDir, {
+            conflictThreshold: this.options.policy.negativeMemoryThreshold,
+            decayDays: this.options.policy.negativeMemoryDecayDays,
+          })
+        : undefined);
 
     this.startHeartbeat();
     const signalStop = () => this.stop();
@@ -261,12 +286,14 @@ export class VegapunkDaemon {
           agent: "system",
           type: "shift_resumed",
           message: `Vegapunk shift ${this.options.shiftId} resumed`,
+          data: { pid: process.pid, crewContracts },
         });
       } else {
         this.ledger.append({
           agent: "system",
           type: "shift_started",
           message: `Vegapunk shift ${this.options.shiftId} started`,
+          data: { pid: process.pid, crewContracts },
         });
       }
 
@@ -316,6 +343,11 @@ export class VegapunkDaemon {
             extraGates: this.options.extraGates,
             gatePollIntervalMs: this.options.gatePollIntervalMs,
             gatePollMaxAttempts: this.options.gatePollMaxAttempts,
+            stepDelayMs: this.options.stepDelayMs,
+            memory,
+            projectKey: this.options.projectKey,
+            fixerModelId: this.options.fixerModelId,
+            pythagorasFeedbackSynthesizer: this.options.pythagorasFeedbackSynthesizer,
             shakaExplainer: this.options.shakaExplainer,
           },
           {
@@ -347,21 +379,60 @@ export class VegapunkDaemon {
         }
       }
 
-      // 2. Fetch and triage batch
+      // 2. Fetch and triage batch (neutral cold-start + ledger-measured ROI + decaying Omega memory)
       const remainingCap = Math.max(0, this.options.policy.maxIssues - handledKeys.size);
       const openIssues =
         remainingCap > 0 && this.shouldContinue()
-          ? await this.options.ports.issueSource.listOpenIssues(remainingCap * 2)
+          ? await this.options.ports.issueSource.listOpenIssues(remainingCap * 3)
           : [];
-      const batch = selectBatch(openIssues, handledKeys, remainingCap);
 
-      if (batch.length > 0) {
+      const blockedRules = new Set(this.options.policy.blockedRules ?? []);
+      const memorySkippedRules: string[] = [];
+      if (memory && this.options.projectKey) {
+        const distinctRules = Array.from(new Set(openIssues.map((i) => i.rule)));
+        for (const rule of distinctRules) {
+          if (blockedRules.has(rule)) {
+            continue;
+          }
+          const decision = await memory.shouldSkipRule({
+            projectKey: this.options.projectKey,
+            rule,
+            baseModel: this.options.fixerModelId ?? "default",
+            now: this.options.ports.clock.now(),
+          });
+          if (decision.skip) {
+            blockedRules.add(rule);
+            memorySkippedRules.push(rule);
+          }
+        }
+      }
+
+      const measuredStatsByRule =
+        memory && this.options.projectKey
+          ? memory.getMeasuredStatsForProject(this.options.projectKey)
+          : undefined;
+      const triage = selectBatchWithReport(openIssues, handledKeys, remainingCap, {
+        skipTestPaths: this.options.policy.skipTestPaths ?? true,
+        blockedRules,
+        measuredStatsByRule,
+        minRoiDebtPerUsd: this.options.policy.minRoiDebtPerUsd,
+      });
+      const batch = triage.selected;
+
+      if (batch.length > 0 || triage.skippedTestFiles > 0 || triage.skippedBlockedRules > 0) {
         this.ledger.append({
           subject: `batch-${this.ledger.currentSeq() + 1}`,
           agent: "shaka",
           type: "batch_selected",
-          message: `Shaka queued ${batch.length} issues for night shift`,
-          data: { issueKeys: batch.map((i) => i.key) },
+          message: `Shaka queued ${batch.length} issues (skipped ${triage.skippedTestFiles} test/fixture, ${triage.skippedBlockedRules} blocked/memory)`,
+          data: {
+            issueKeys: batch.map((i) => i.key),
+            skippedTestFiles: triage.skippedTestFiles,
+            skippedBlockedRules: triage.skippedBlockedRules,
+            skippedLowRoi: triage.skippedLowRoi,
+            memorySkippedRules,
+            roiByKey: triage.roiByKey,
+          },
         });
       }
 
@@ -414,7 +485,15 @@ export class VegapunkDaemon {
           agent: "system",
           type: "report_written",
           message: `Morning report generated for shift ${this.options.shiftId}`,
-          data: rep ? { reportPaths: rep.reportPaths ?? [] } : undefined,
+          data: rep
+            ? {
+                reportPaths: rep.reportPaths ?? [],
+                ...(rep.reportHashes ? { reportHashes: rep.reportHashes } : {}),
+                ...(rep.sanitizedSatellites?.length
+                  ? { sanitizedSatellites: rep.sanitizedSatellites }
+                  : {}),
+              }
+            : undefined,
         });
       }
 

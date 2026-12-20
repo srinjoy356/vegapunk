@@ -12,6 +12,7 @@ import {
   type ModelProvider,
 } from "@future-agi/omega-core";
 import type { DecisionOutcome, GateResult, SonarIssue } from "@vegapunk/contract";
+import type { RuleMetricRecord } from "./memory.js";
 
 const SEVERITY_RANK: Readonly<Record<string, number>> = {
   BLOCKER: 0,
@@ -20,6 +21,71 @@ const SEVERITY_RANK: Readonly<Record<string, number>> = {
   MINOR: 3,
   INFO: 4,
 };
+
+export interface TriageOptions {
+  /** Skip test/spec/fixture files unless explicitly included (default true). */
+  skipTestPaths?: boolean;
+  /** Rules excluded by policy or Omega negative learning memory. */
+  blockedRules?: ReadonlySet<string> | readonly string[];
+  /** Measured per-rule historical ledger stats for this target project. */
+  measuredStatsByRule?: Readonly<Record<string, RuleMetricRecord>>;
+  /** Optional minimum measured debt-minutes per USD threshold for previously observed rules. */
+  minRoiDebtPerUsd?: number;
+}
+
+export interface IssueRoiMetric {
+  measuredAvgCostUsd: number | null;
+  measuredDebtPerUsd: number | null;
+  observedAttempts: number;
+  passRate: number | null;
+}
+
+export interface TriageBatchReport {
+  selected: SonarIssue[];
+  skippedTestFiles: number;
+  skippedBlockedRules: number;
+  skippedLowRoi: number;
+  roiByKey: Record<string, IssueRoiMetric>;
+}
+
+const TEST_OR_FIXTURE_PATH_RE =
+  /(?:^|\/)(?:test|tests|__tests__|specs?|fixtures?|__mocks__)(?:\/|$)|\.(?:test|spec)\.[a-z0-9]+$|\.html?$/i;
+
+/** Returns true if an issue path targets tests, specs, or fixtures rather than source code. */
+export function isTestOrFixturePath(filePath: string): boolean {
+  const normalized = filePath.replaceAll("\\", "/").replace(/^\.\//, "");
+  return TEST_OR_FIXTURE_PATH_RE.test(normalized);
+}
+
+/**
+ * Computes expected debt-minutes per USD purely from observed ledger outcomes for `(project, rule)`.
+ * Unseen rules stay neutral (`null` metrics) instead of guessing hardcoded prices across repositories.
+ */
+export function computeMeasuredIssueRoi(
+  issue: SonarIssue,
+  measuredStatsByRule?: Readonly<Record<string, RuleMetricRecord>>
+): IssueRoiMetric {
+  const rec = measuredStatsByRule?.[issue.rule];
+  if (!rec || rec.attempts <= 0) {
+    return {
+      measuredAvgCostUsd: null,
+      measuredDebtPerUsd: null,
+      observedAttempts: 0,
+      passRate: null,
+    };
+  }
+  const passRate = Number((rec.mergedCount / rec.attempts).toFixed(4));
+  const avgCostUsd = Math.max(0.005, rec.avgCostUsd);
+  const expectedDebtPerUsd = Number(
+    ((Math.max(1, issue.effortMinutes) * Math.max(0.05, passRate)) / avgCostUsd).toFixed(2)
+  );
+  return {
+    measuredAvgCostUsd: rec.avgCostUsd,
+    measuredDebtPerUsd: expectedDebtPerUsd,
+    observedAttempts: rec.attempts,
+    passRate,
+  };
+}
 
 const SHAKA_SYSTEM_PROMPT = [
   "You are Shaka (Vegapunk-01), the chief triage and merge officer of the Night Shift remediation crew.",
@@ -68,12 +134,12 @@ export interface OmegaPromptOptions {
 }
 
 /**
- * Runs a read-only Omega `agentStep` with an explicit empty tool allowlist (`tools: []`).
- * Returns trimmed output or `null` when unconfigured or on transient provider error.
+ * Runs a read-only Omega `agentStep` with an explicit empty tool allowlist (`tools: []`),
+ * returning both output text and measured cost (USD) if reported by the provider.
  */
-export async function runReadOnlyOmegaPrompt(
+export async function runReadOnlyOmegaPromptDetailed(
   options: OmegaPromptOptions
-): Promise<string | null> {
+): Promise<{ text: string | null; costUsd: number }> {
   const provider = resolveOmegaProvider({
     id: options.id,
     provider: options.provider,
@@ -83,7 +149,7 @@ export async function runReadOnlyOmegaPrompt(
     timeoutMs: options.timeoutMs,
   });
   if (!provider) {
-    return null;
+    return { text: null, costUsd: 0 };
   }
 
   try {
@@ -92,7 +158,6 @@ export async function runReadOnlyOmegaPrompt(
       name: options.agentName,
       model: provider.id,
       instructions: options.instructions,
-      // Explicitly zero tools: read-only reasoning agent, never executes SCM/filesystem tools.
       tools: [],
       temperature: options.temperature ?? 0.2,
     };
@@ -116,10 +181,23 @@ export async function runReadOnlyOmegaPrompt(
     });
     const result = await runner.run(wf, { input: options.prompt });
     const text = typeof result.output === "string" ? result.output.trim() : "";
-    return text.length > 0 ? text : null;
+    const metaCost = (result as { metadata?: { costUsd?: unknown } }).metadata?.costUsd;
+    const costUsd = typeof metaCost === "number" && Number.isFinite(metaCost) && metaCost >= 0 ? metaCost : 0;
+    return { text: text.length > 0 ? text : null, costUsd };
   } catch {
-    return null;
+    return { text: null, costUsd: 0 };
   }
+}
+
+/**
+ * Runs a read-only Omega `agentStep` with an explicit empty tool allowlist (`tools: []`).
+ * Returns trimmed output or `null` when unconfigured or on transient provider error.
+ */
+export async function runReadOnlyOmegaPrompt(
+  options: OmegaPromptOptions
+): Promise<string | null> {
+  const { text } = await runReadOnlyOmegaPromptDetailed(options);
+  return text;
 }
 
 /**
@@ -127,9 +205,9 @@ export async function runReadOnlyOmegaPrompt(
  * so Shaka can write a human-readable PR rationale without ever holding merge/push/PR tools.
  * Falls back cleanly to a deterministic summary if unconfigured or on transient model errors.
  */
-export async function explainDecisionWithShaka(
+export async function explainDecisionWithShakaDetailed(
   options: ShakaExplainOptions
-): Promise<string> {
+): Promise<{ rationale: string; costUsd: number }> {
   const fallback = buildDeterministicDecisionRationale(
     options.issue,
     options.gateResults,
@@ -145,7 +223,7 @@ export async function explainDecisionWithShaka(
     ...options.gateResults.map((g) => `- ${g.gateId}: ${g.status} (${g.reason})`),
   ].join("\n");
 
-  const text = await runReadOnlyOmegaPrompt({
+  const { text, costUsd } = await runReadOnlyOmegaPromptDetailed({
     id: "shaka-nvidia",
     workflowId: "vegapunk-shaka-explain-v1",
     workflowName: "Shaka Decision Rationale",
@@ -160,7 +238,19 @@ export async function explainDecisionWithShaka(
     timeoutMs: options.timeoutMs,
     temperature: 0.2,
   });
-  return text ?? fallback;
+  return { rationale: text ?? fallback, costUsd };
+}
+
+/**
+ * Uses an Omega `agentStep` with an explicit empty tool allowlist (`tools: []`)
+ * so Shaka can write a human-readable PR rationale without ever holding merge/push/PR tools.
+ * Falls back cleanly to a deterministic summary if unconfigured or on transient model errors.
+ */
+export async function explainDecisionWithShaka(
+  options: ShakaExplainOptions
+): Promise<string> {
+  const { rationale } = await explainDecisionWithShakaDetailed(options);
+  return rationale;
 }
 
 export type SatelliteKey = "shaka" | "edison" | "pythagoras" | "york" | "atlas" | "lilith";
@@ -221,7 +311,7 @@ export async function generateSatelliteNotesWithOmega(
     agentId: "vegapunk-report-voice",
     agentName: "Vegapunk Satellites",
     instructions:
-      'Return ONLY a compact JSON object with optional string keys "shaka","edison","pythagoras","york","atlas","lilith", each one crisp sentence referencing only the provided numbers without inventing any file paths or facts.',
+      'Return ONLY a compact JSON object with optional string keys "shaka","edison","pythagoras","york","atlas","lilith". Write one crisp qualitative sentence strictly about that satellite\'s own role. Use ZERO digits (0-9), ZERO $ or %, ZERO number words (zero..billion, first..tenth), ZERO quantifiers (once, twice, thrice, double, triple, half, dozen, none, no), and NEVER claim everything merged cleanly if any rejection, rollback, human hold, or crash occurred.',
     prompt: JSON.stringify(stats),
     provider: options.provider,
     apiKey: options.apiKey,
@@ -255,22 +345,106 @@ export async function generateSatelliteNotesWithOmega(
 }
 
 /**
- * Shaka — deterministic issue triage. Prioritizes open issues by severity,
- * then smaller effortMinutes (higher overnight win-rate), then key.
+ * Optional Pythagoras read-only Omega agentStep (`tools: []`) to distill raw test/lint stderr
+ * + git diff into concise actionable retry hints for Edison. Falls back cleanly on error.
  */
-export function selectBatch(
+export async function synthesizePythagorasFeedbackWithOmega(params: {
+  issue: SonarIssue;
+  failureSummary: string;
+  provider?: ModelProvider;
+  apiKey?: string;
+  model?: string;
+  baseUrl?: string;
+  timeoutMs?: number;
+}): Promise<{ hint: string | null; costUsd: number }> {
+  const { text, costUsd } = await runReadOnlyOmegaPromptDetailed({
+    id: "pythagoras-feedback",
+    workflowId: "vegapunk-pythagoras-feedback-v1",
+    workflowName: "Pythagoras Failure Synthesis",
+    agentId: "pythagoras-analyst",
+    agentName: "Pythagoras",
+    instructions:
+      "You are Pythagoras (Vegapunk-04). Summarize the exact compiler, ESLint, or unit-test root cause in 2-3 concise imperative sentences so Edison fixes it without repeating the mistake. Never invent test names or files not in the log.",
+    prompt: `Issue: ${params.issue.key} (${params.issue.rule}) in ${params.issue.file}\n\n${params.failureSummary.slice(0, 3_000)}`,
+    provider: params.provider,
+    apiKey: params.apiKey,
+    model: params.model,
+    baseUrl: params.baseUrl,
+    timeoutMs: params.timeoutMs ?? 12_000,
+    temperature: 0.1,
+  });
+  return { hint: text, costUsd };
+}
+
+/**
+ * Shaka — deterministic issue triage with neutral cold-start + ledger-measured ROI.
+ * Filters test/fixture paths and blocked/memory-rejected rules, then ranks by severity,
+ * measured debt-minutes per USD (when observed in ledger telemetry), and effortMinutes.
+ */
+export function selectBatchWithReport(
   issues: readonly SonarIssue[],
   excludedKeys: ReadonlySet<string>,
-  limit: number
-): SonarIssue[] {
-  return issues
-    .filter((issue) => !excludedKeys.has(issue.key))
-    .slice()
+  limit: number,
+  options: TriageOptions = {}
+): TriageBatchReport {
+  const skipTestPaths = options.skipTestPaths ?? true;
+  const blocked =
+    options.blockedRules instanceof Set
+      ? options.blockedRules
+      : new Set(options.blockedRules ?? []);
+  const minRoi = options.minRoiDebtPerUsd ?? 0;
+
+  let skippedTestFiles = 0;
+  let skippedBlockedRules = 0;
+  let skippedLowRoi = 0;
+  const roiByKey: Record<string, IssueRoiMetric> = {};
+  const candidates: SonarIssue[] = [];
+
+  for (const issue of issues) {
+    if (excludedKeys.has(issue.key)) {
+      continue;
+    }
+    if (skipTestPaths && isTestOrFixturePath(issue.file)) {
+      skippedTestFiles += 1;
+      continue;
+    }
+    if (blocked.has(issue.rule)) {
+      skippedBlockedRules += 1;
+      continue;
+    }
+    const roi = computeMeasuredIssueRoi(issue, options.measuredStatsByRule);
+    if (
+      minRoi > 0 &&
+      roi.measuredDebtPerUsd !== null &&
+      roi.measuredDebtPerUsd < minRoi
+    ) {
+      skippedLowRoi += 1;
+      continue;
+    }
+    roiByKey[issue.key] = roi;
+    candidates.push(issue);
+  }
+
+  const selected = candidates
     .sort((a, b) => {
       const rankA = SEVERITY_RANK[a.severity.toUpperCase()] ?? 99;
       const rankB = SEVERITY_RANK[b.severity.toUpperCase()] ?? 99;
       if (rankA !== rankB) {
         return rankA - rankB;
+      }
+      const roiA = roiByKey[a.key]!;
+      const roiB = roiByKey[b.key]!;
+      // Compare observed rules cleanly against each other; unseen rules rank neutrally
+      // except proven zero-pass-rate multi-failure rules sort after unseen rules.
+      const penA = roiA.observedAttempts >= 2 && (roiA.passRate ?? 0) === 0 ? 1 : 0;
+      const penB = roiB.observedAttempts >= 2 && (roiB.passRate ?? 0) === 0 ? 1 : 0;
+      if (penA !== penB) {
+        return penA - penB;
+      }
+      if (roiA.measuredDebtPerUsd !== null && roiB.measuredDebtPerUsd !== null) {
+        if (roiA.measuredDebtPerUsd !== roiB.measuredDebtPerUsd) {
+          return roiB.measuredDebtPerUsd - roiA.measuredDebtPerUsd;
+        }
       }
       if (a.effortMinutes !== b.effortMinutes) {
         return a.effortMinutes - b.effortMinutes;
@@ -278,6 +452,27 @@ export function selectBatch(
       return a.key.localeCompare(b.key);
     })
     .slice(0, limit);
+
+  return {
+    selected,
+    skippedTestFiles,
+    skippedBlockedRules,
+    skippedLowRoi,
+    roiByKey,
+  };
+}
+
+/**
+ * Shaka — deterministic issue triage. Excludes test paths and blocked/memory rules,
+ * prioritizing by severity, measured ROI, and effortMinutes.
+ */
+export function selectBatch(
+  issues: readonly SonarIssue[],
+  excludedKeys: ReadonlySet<string>,
+  limit: number,
+  options?: TriageOptions
+): SonarIssue[] {
+  return selectBatchWithReport(issues, excludedKeys, limit, options).selected;
 }
 
 /** Formats an auditable PR body with required commit/PR trailers. */

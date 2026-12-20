@@ -6,6 +6,10 @@
   "autoMerge": true,
   "maxChangedLines": 40,
   "maxFixAttempts": 3,
+  "skipTestPaths": true,
+  "blockedRules": ["typescript:S9383"],
+  "negativeMemoryThreshold": 2,
+  "negativeMemoryDecayDays": 7,
   "neverAutoMerge": ["VULNERABILITY", "SECURITY_HOTSPOT"],
   "budget": {
     "maxUsd": 25,

@@ -117,6 +117,17 @@ export class YorkGovernor {
     return this.snapshot(now);
   }
 
+  /** Tracks auxiliary LLM agent spend (Shaka rationale, Pythagoras synthesis, Lilith review) without inflating tirionRuns. */
+  recordLlmSpend(costUsd = 0, now: Date = new Date()): BudgetSnapshot {
+    this.state.usdSpent = Number((this.state.usdSpent + Math.max(0, costUsd)).toFixed(6));
+    const reason = this.checkLimits(now);
+    if (reason && !this.state.stoppedReason) {
+      this.state.stoppedReason = reason;
+    }
+    this.persist();
+    return this.snapshot(now);
+  }
+
   triggerKillSwitch(reason: string, now: Date = new Date()): BudgetSnapshot {
     this.state.stoppedReason = reason;
     this.persist();

@@ -213,52 +213,52 @@ export class LilithAdversarialGate implements Gate {
         temperature: 0.1,
       });
 
-      if (raw) {
-        const parsed = parseLilithVerdict(raw);
-        if (parsed?.verdict === "BLOCK") {
-          const details = parsed.risks.length > 0 ? parsed.risks.join("; ") : parsed.summary;
-          return {
-            gateId: LILITH_GATE_ID,
-            status: "fail",
-            reason: `Lilith red-team block: ${details}`,
-            evidence: {
-              stage: "omega_redteam",
-              verdict: parsed.verdict,
-              risks: parsed.risks,
-              summary: parsed.summary,
-              addedLineCount: audit.addedLineCount,
-            },
-          };
-        }
-        if (parsed?.verdict === "UNSURE") {
-          return {
-            gateId: LILITH_GATE_ID,
-            status: "inconclusive",
-            reason: `Lilith flagged ambiguous risk: ${parsed.summary}`,
-            evidence: {
-              stage: "omega_redteam",
-              verdict: parsed.verdict,
-              risks: parsed.risks,
-              summary: parsed.summary,
-              addedLineCount: audit.addedLineCount,
-            },
-          };
-        }
-        if (parsed?.verdict === "PASS") {
-          return {
-            gateId: LILITH_GATE_ID,
-            status: "pass",
-            reason: `Lilith adversarial check passed (${audit.addedLineCount} added lines reviewed): ${parsed.summary}`,
-            evidence: {
-              stage: "omega_redteam",
-              verdict: parsed.verdict,
-              addedLineCount: audit.addedLineCount,
-              llmReviewed: true,
-              inspected,
-            },
-          };
-        }
+      const parsed = raw ? parseLilithVerdict(raw) : null;
+      if (parsed?.verdict === "BLOCK") {
+        const details = parsed.risks.length > 0 ? parsed.risks.join("; ") : parsed.summary;
+        return {
+          gateId: LILITH_GATE_ID,
+          status: "fail",
+          reason: `Lilith red-team block: ${details}`,
+          evidence: {
+            stage: "omega_redteam",
+            verdict: parsed.verdict,
+            risks: parsed.risks,
+            summary: parsed.summary,
+            addedLineCount: audit.addedLineCount,
+          },
+        };
       }
+      if (parsed?.verdict === "PASS") {
+        return {
+          gateId: LILITH_GATE_ID,
+          status: "pass",
+          reason: `Lilith adversarial check passed (${audit.addedLineCount} added lines reviewed): ${parsed.summary}`,
+          evidence: {
+            stage: "omega_redteam",
+            verdict: parsed.verdict,
+            addedLineCount: audit.addedLineCount,
+            llmReviewed: true,
+            inspected,
+          },
+        };
+      }
+      return {
+        gateId: LILITH_GATE_ID,
+        status: "inconclusive",
+        reason:
+          parsed?.verdict === "UNSURE"
+            ? `Lilith flagged ambiguous risk: ${parsed.summary}`
+            : "Lilith red-team LLM review errored or returned unparseable output",
+        evidence: {
+          stage: "omega_redteam",
+          verdict: parsed?.verdict ?? "ERROR",
+          risks: parsed?.risks ?? [],
+          summary: parsed?.summary ?? "LLM check failed cleanly without pass",
+          addedLineCount: audit.addedLineCount,
+          inspected,
+        },
+      };
     }
 
     return {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -12,11 +13,13 @@ import {
   LilithAdversarialGate,
   TirionFixerAdapter,
   VegapunkDaemon,
+  VegapunkOmegaMemory,
   YorkGovernor,
-  explainDecisionWithShaka,
+  explainDecisionWithShakaDetailed,
   generateSatelliteNotesWithOmega,
   runWithWatchdog,
-  selectBatch,
+  selectBatchWithReport,
+  synthesizePythagorasFeedbackWithOmega,
 } from "@vegapunk/core";
 import {
   AdapterCommandError,
@@ -38,6 +41,7 @@ import { readLedger, scrubLedgerFile } from "@vegapunk/ledger";
 import {
   buildReportSummary,
   generateMorningReport,
+  verifyReportHonesty,
   type SonarBeforeAfterEvidence,
   type SonarSnapshotMetrics,
 } from "@vegapunk/report";
@@ -96,6 +100,10 @@ function loadSnapshotJson(pathArg: string | undefined): SonarSnapshotMetrics | u
   return JSON.parse(readFileSync(pathArg, "utf8")) as SonarSnapshotMetrics;
 }
 
+function sha256Text(content: string): string {
+  return createHash("sha256").update(content, "utf8").digest("hex");
+}
+
 export async function writeMorningReportFiles(
   shiftDir: string,
   options: {
@@ -105,7 +113,11 @@ export async function writeMorningReportFiles(
     afterSnapshot?: SonarSnapshotMetrics;
     withOmegaNotes?: boolean;
   } = {}
-): Promise<string[]> {
+): Promise<{
+  reportPaths: string[];
+  reportHashes: Record<string, string>;
+  sanitizedSatellites: string[];
+}> {
   const ledgerPath = join(shiftDir, "ledger.jsonl");
   const events = readLedger(ledgerPath);
   const before = options.beforeSnapshot ?? loadSnapshotJson(options.beforePath);
@@ -126,13 +138,26 @@ export async function writeMorningReportFiles(
     ...(sonarEvidence ? { sonarEvidence } : {}),
     ...(satelliteNotes ? { satelliteNotes } : {}),
   });
+  const audit = verifyReportHonesty(report, events);
+  if (!audit.verified) {
+    throw new Error(`Morning report honesty audit failed: ${audit.mismatches.join("; ")}`);
+  }
+
   const mdPath = join(shiftDir, "report.md");
   const htmlPath = join(shiftDir, "report.html");
   const discordPath = join(shiftDir, "discord.txt");
   writeFileSync(mdPath, report.markdown, "utf8");
   writeFileSync(htmlPath, report.html, "utf8");
   writeFileSync(discordPath, report.discordMessage, "utf8");
-  return [mdPath, htmlPath, discordPath];
+  return {
+    reportPaths: [mdPath, htmlPath, discordPath],
+    reportHashes: {
+      markdownSha256: sha256Text(report.markdown),
+      htmlSha256: sha256Text(report.html),
+      discordSha256: sha256Text(report.discordMessage),
+    },
+    sanitizedSatellites: audit.sanitizedSatellites,
+  };
 }
 
 function buildDefaultShiftId(now: Date = new Date()): string {
@@ -227,6 +252,9 @@ export async function runFakeShiftCommand(
   const shiftId = getArg(args, "--shift-id") ?? "fake-s01";
   const outBase = resolve(repoRoot, getArg(args, "--out") ?? join("runs", shiftId));
   const stateDir = resolve(repoRoot, getArg(args, "--state-dir") ?? join(".vegapunk", shiftId));
+  const rawStepDelay = getArg(args, "--step-delay-ms");
+  const parsedStepDelay = rawStepDelay ? Number.parseInt(rawStepDelay, 10) : 0;
+  const stepDelayMs = Number.isFinite(parsedStepDelay) && parsedStepDelay > 0 ? parsedStepDelay : 0;
   const clean =
     args.includes("--clean") && process.env.VEGAPUNK_WATCHDOG_RESTART !== "1";
 
@@ -253,6 +281,12 @@ export async function runFakeShiftCommand(
     }
   };
 
+  if (stepDelayMs > 0) {
+    console.error(
+      `[vegapunk --fake] Daemon PID ${process.pid} started (stepDelayMs=${stepDelayMs}). Run 'kill -9 ${process.pid}' in another terminal to trigger real BLACKOUT & resume.`
+    );
+  }
+
   let generatedReports: string[] = [];
   const daemon = new VegapunkDaemon({
     shiftId,
@@ -263,13 +297,15 @@ export async function runFakeShiftCommand(
     synthetic: true,
     extraGates: [new LilithAdversarialGate()],
     gatePollIntervalMs: 10,
-    heartbeatIntervalMs: 0,
+    heartbeatIntervalMs: stepDelayMs > 0 ? 2_000 : 0,
+    stepDelayMs,
     patrolTicks: 1,
     shakaExplainer: ({ issue, gateResults, decision }) =>
-      explainDecisionWithShaka({ issue, gateResults, decision }),
+      explainDecisionWithShakaDetailed({ issue, gateResults, decision }),
     onShiftEnd: async (summary) => {
-      generatedReports = await writeMorningReportFiles(summary.shiftDir);
-      return { reportPaths: generatedReports };
+      const rep = await writeMorningReportFiles(summary.shiftDir);
+      generatedReports = rep.reportPaths;
+      return rep;
     },
   });
 
@@ -438,6 +474,10 @@ export async function runRealShiftCommand(
       let scrubbedPath: string | undefined;
       let afterSnapshot: SonarSnapshotMetrics | undefined;
 
+      const memory = VegapunkOmegaMemory.forStateDir(stateDir, {
+        conflictThreshold: policy.negativeMemoryThreshold,
+        decayDays: policy.negativeMemoryDecayDays,
+      });
       const daemon = new VegapunkDaemon({
         shiftId,
         shiftDir: outBase,
@@ -446,6 +486,9 @@ export async function runRealShiftCommand(
         policy,
         ports,
         synthetic: false,
+        projectKey: sonarConfig.projectKey,
+        fixerModelId: env.TIRION_MODEL,
+        memory,
         localScopeGate: new ScopeOkGate(),
         extraGates: [
           new LilithAdversarialGate({
@@ -462,8 +505,17 @@ export async function runRealShiftCommand(
             await tirionAdapter.sweepStaleSessions();
           }
         },
+        pythagorasFeedbackSynthesizer: env.NVIDIA_API_KEY
+          ? ({ issue, failureSummary }) =>
+              synthesizePythagorasFeedbackWithOmega({
+                issue,
+                failureSummary,
+                apiKey: env.NVIDIA_API_KEY,
+                model: env.OMEGA_MODEL?.replace(/^nvidia:/, ""),
+              })
+          : undefined,
         shakaExplainer: ({ issue, gateResults, decision }) =>
-          explainDecisionWithShaka({
+          explainDecisionWithShakaDetailed({
             issue,
             gateResults,
             decision,
@@ -493,17 +545,22 @@ export async function runRealShiftCommand(
               "utf8"
             );
           }
-          generatedReports = await writeMorningReportFiles(summary.shiftDir, {
+          const rep = await writeMorningReportFiles(summary.shiftDir, {
             beforeSnapshot,
             afterSnapshot,
             withOmegaNotes: args.includes("--llm-report") || Boolean(env.NVIDIA_API_KEY),
           });
+          generatedReports = rep.reportPaths;
           scrubbedPath = join(summary.shiftDir, "ledger.scrubbed.jsonl");
           scrubLedgerFile(join(summary.shiftDir, "ledger.jsonl"), scrubbedPath, {
             extraLocalPaths: [repoRoot, repoDir, worktreesDir],
             extraSecrets: collectExtraSecrets(env),
           });
-          return { reportPaths: [...generatedReports, scrubbedPath] };
+          return {
+            reportPaths: [...generatedReports, scrubbedPath],
+            reportHashes: rep.reportHashes,
+            sanitizedSatellites: rep.sanitizedSatellites,
+          };
         },
       });
 
@@ -535,7 +592,8 @@ export async function runRealShiftCommand(
 export async function runStatusCommand(
   args: readonly string[],
   env: Readonly<Record<string, string | undefined>> = process.env,
-  fetchImpl?: FetchLike
+  fetchImpl?: FetchLike,
+  repoRoot: string = process.cwd()
 ): Promise<{ exitCode: number; summary?: Record<string, unknown> }> {
   const rawLimit = getArg(args, "--limit");
   const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : 5;
@@ -544,17 +602,40 @@ export async function runStatusCommand(
   const sonarConfig = loadSonarConfigFromEnv(env);
   const githubConfig = loadGitHubConfigFromEnv(env);
   const poller = resolveSonarPollerConfig(env);
+  const policy = existsSync(join(repoRoot, "policy", "policy.json"))
+    ? loadPolicyFile(repoRoot)
+    : undefined;
+  const memory = VegapunkOmegaMemory.forStateDir(join(repoRoot, ".vegapunk", "status"), {
+    conflictThreshold: policy?.negativeMemoryThreshold,
+    decayDays: policy?.negativeMemoryDecayDays,
+  });
 
   const issueSource = new SonarIssueSourceAdapter({ config: sonarConfig, fetchImpl });
   const quality = new SonarQualityAdapter({ config: sonarConfig, fetchImpl });
   const scm = new GitHubScmAdapter({ config: githubConfig, fetchImpl });
 
   const [openIssues, debtMinutes, mainStatus] = await Promise.all([
-    issueSource.listOpenIssues(Math.max(limit * 2, 10)),
+    issueSource.listOpenIssues(Math.max(limit * 3, 20)),
     quality.projectDebtMinutes(),
     scm.mainStatus(),
   ]);
-  const triaged = selectBatch(openIssues, new Set(), limit);
+  const blockedRules = new Set(policy?.blockedRules ?? []);
+  for (const r of new Set(openIssues.map((i) => i.rule))) {
+    const check = await memory.shouldSkipRule({
+      projectKey: sonarConfig.projectKey,
+      rule: r,
+      baseModel: env.TIRION_MODEL ?? "default",
+    });
+    if (check.skip) {
+      blockedRules.add(r);
+    }
+  }
+  const triage = selectBatchWithReport(openIssues, new Set(), limit, {
+    skipTestPaths: policy?.skipTestPaths ?? true,
+    blockedRules,
+    measuredStatsByRule: memory.getMeasuredStatsForProject(sonarConfig.projectKey),
+    minRoiDebtPerUsd: policy?.minRoiDebtPerUsd,
+  });
 
   const summary = {
     config: formatAdapterConfigSummary({ sonar: sonarConfig, github: githubConfig }),
@@ -565,17 +646,87 @@ export async function runStatusCommand(
     },
     targetHealth: mainStatus,
     debtMinutes,
-    sampleBatch: triaged.map((i) => ({
+    triageFilter: {
+      fetchedOpenCount: openIssues.length,
+      skippedTestFiles: triage.skippedTestFiles,
+      skippedBlockedOrMemoryRules: triage.skippedBlockedRules,
+      eligibleSrcCount: triage.selected.length,
+    },
+    sampleBatch: triage.selected.map((i) => ({
       key: i.key,
       rule: i.rule,
       type: i.type,
       severity: i.severity,
       file: i.file,
       effortMinutes: i.effortMinutes,
+      roi: triage.roiByKey[i.key],
     })),
   };
   console.log(JSON.stringify(summary, null, 2));
   return { exitCode: 0, summary };
+}
+
+export async function runDoctorCommand(
+  repoRoot: string = process.cwd(),
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  execImpl: CommandExecutor = execCommand
+): Promise<{ exitCode: number; report: Record<string, unknown> }> {
+  const probe = async (command: string, args: readonly string[]) => {
+    try {
+      const res = await execImpl({ command, args, timeoutMs: 8_000 });
+      return {
+        ok: res.exitCode === 0 && !res.timedOut,
+        detail: (res.stdout || res.stderr).trim().split(/\r?\n/)[0] ?? "",
+      };
+    } catch (err) {
+      return { ok: false, detail: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  const tirionCmd = resolveTirionCommand(env);
+  const [gitCheck, dockerCheck, dockerImageCheck, tirionCheck] = await Promise.all([
+    probe("git", ["--version"]),
+    probe("docker", ["info", "--format", "{{.ServerVersion}}"]),
+    probe("docker", ["image", "inspect", "vegapunk-target-runner:latest", "--format", "{{.Id}}"]),
+    probe(tirionCmd, ["--version"]),
+  ]);
+
+  let policyOk = false;
+  try {
+    loadPolicyFile(repoRoot);
+    policyOk = true;
+  } catch {
+    policyOk = false;
+  }
+
+  const byokEnv = {
+    NVIDIA_API_KEY: Boolean(env.NVIDIA_API_KEY?.trim()),
+    SONAR_TOKEN: Boolean(env.SONAR_TOKEN?.trim()),
+    TARGET_GITHUB_TOKEN: Boolean(env.TARGET_GITHUB_TOKEN?.trim()),
+    TARGET_SONAR_KEY: Boolean(env.TARGET_SONAR_KEY?.trim()),
+    TARGET_REPO_URL: Boolean(env.TARGET_REPO_URL?.trim()),
+  };
+  const judgeFakeReady = gitCheck.ok && policyOk;
+  const fullLiveReady =
+    judgeFakeReady &&
+    dockerCheck.ok &&
+    dockerImageCheck.ok &&
+    tirionCheck.ok &&
+    Object.values(byokEnv).every(Boolean);
+
+  const report = {
+    nodeVersion: process.version,
+    git: gitCheck,
+    policyValid: policyOk,
+    dockerDaemon: dockerCheck,
+    dockerRunnerImage: dockerImageCheck,
+    tirionCli: { command: tirionCmd, ...tirionCheck },
+    byokEnvConfigured: byokEnv,
+    judgeFakeModeReady: judgeFakeReady,
+    fullLiveModeReady: fullLiveReady,
+  };
+  console.log(JSON.stringify(report, null, 2));
+  return { exitCode: judgeFakeReady ? 0 : 1, report };
 }
 
 export async function runReportCommand(
@@ -591,13 +742,19 @@ export async function runReportCommand(
   }
   const beforeArg = getArg(args, "--before");
   const afterArg = getArg(args, "--after");
-  const reportPaths = await writeMorningReportFiles(shiftDir, {
+  const rep = await writeMorningReportFiles(shiftDir, {
     ...(beforeArg ? { beforePath: resolve(repoRoot, beforeArg) } : {}),
     ...(afterArg ? { afterPath: resolve(repoRoot, afterArg) } : {}),
     withOmegaNotes: args.includes("--llm"),
   });
-  console.log(JSON.stringify({ shiftId, shiftDir, reportPaths }, null, 2));
-  return { exitCode: 0, reportPaths };
+  console.log(
+    JSON.stringify(
+      { shiftId, shiftDir, reportPaths: rep.reportPaths, reportHashes: rep.reportHashes },
+      null,
+      2
+    )
+  );
+  return { exitCode: 0, reportPaths: rep.reportPaths };
 }
 
 export function runScrubCommand(
@@ -678,7 +835,11 @@ export async function runCli(
   }
 
   if (cmd === "status") {
-    return (await runStatusCommand(args.slice(1), process.env)).exitCode;
+    return (await runStatusCommand(args.slice(1), process.env, undefined, repoRoot)).exitCode;
+  }
+
+  if (cmd === "doctor") {
+    return (await runDoctorCommand(repoRoot, process.env)).exitCode;
   }
 
   if (cmd === "report") {
@@ -708,7 +869,7 @@ export async function runCli(
   }
 
   console.error(
-    "Usage: pnpm vegapunk <shift [--fake] | status | snapshot | scrub | report | kill-switch | watchdog> [options]"
+    "Usage: pnpm vegapunk <shift [--fake [--step-delay-ms <ms>]] | doctor | status | snapshot | scrub | report | kill-switch | watchdog> [options]"
   );
   return 2;
 }

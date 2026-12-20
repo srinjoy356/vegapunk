@@ -69,7 +69,15 @@ export function formatLogLine(event: LedgerEvent): string {
   const scope = event.issueKey ? ` (${event.issueKey})` : "";
   const stateTag = event.state ? ` [${event.state}]` : "";
   const prefix = event.synthetic ? "[SIMULATED] " : "";
-  return `${event.ts} #${String(event.seq).padStart(4, "0")} ${event.agent.padEnd(10)} ${event.type}${scope}${stateTag} | ${prefix}${event.message}`;
+  const handoffTag =
+    event.type === "agent_handoff" &&
+    typeof event.data?.fromAgent === "string" &&
+    typeof event.data?.toAgent === "string"
+      ? `[HANDOFF ${event.data.fromAgent}->${event.data.toAgent}] `
+      : event.type === "memory_updated"
+        ? "[OMEGA MEMORY] "
+        : "";
+  return `${event.ts} #${String(event.seq).padStart(4, "0")} ${event.agent.padEnd(10)} ${event.type}${scope}${stateTag} | ${prefix}${handoffTag}${event.message}`;
 }
 
 /**

@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseLedgerEvent, type LedgerEvent } from "@vegapunk/contract";
-import { buildReportSummary, generateMorningReport } from "./index.js";
+import {
+  buildReportSummary,
+  generateMorningReport,
+  isCompliantSatelliteNote,
+  verifyReportHonesty,
+} from "./index.js";
 
 function loadDevLedger(): LedgerEvent[] {
   const ledgerPath = resolve(process.cwd(), "fixtures/dev-ledger.jsonl");
@@ -187,5 +192,54 @@ describe("report: morning report generator", () => {
     expect(out.html).toContain("Satellite Sign-Off");
     expect(out.html).toContain("SonarQube Before / After Evidence");
     expect(out.discordMessage).toContain("105 -> 103 issues | 557m -> 542m debt");
+  });
+
+  it("rejects numerals, number words, quantifiers, and false qualitative claims in LLM satellite notes", () => {
+    const events = loadDevLedger();
+    const out = generateMorningReport(events, {
+      satelliteNotes: {
+        shaka: "Triaged eight candidates and merged everything cleanly.",
+        edison: "Ran tirion twice without issues.",
+        pythagoras: "None of the suites broke under double load.",
+        york: "Budget cap remained completely safe with $0 spent.",
+        atlas: "Everything merged cleanly with zero failures!",
+        lilith: "Static diff inspection held sensitive checks cleanly.",
+      },
+    });
+
+    expect(out.sanitizedSatellites).toEqual([
+      "shaka",
+      "edison",
+      "pythagoras",
+      "york",
+      "atlas",
+    ]);
+    // Purely qualitative compliant note passes without fallback
+    expect(out.markdown).toContain("Static diff inspection held sensitive checks cleanly.");
+    // Violating notes fall back to deterministic ledger-derived figures
+    expect(out.markdown).toContain("Triaged 8 issues; 5 cleared all evidence gates");
+    expect(out.markdown).toContain("Dispatched Tirion fixes in isolated worktrees across 8 issues.");
+    expect(out.markdown).toContain("executed 1 rollback(s).");
+
+    const audit = verifyReportHonesty(out, events);
+    expect(audit.verified).toBe(true);
+    expect(audit.mismatches).toEqual([]);
+    expect(audit.sanitizedSatellites).toEqual([
+      "shaka",
+      "edison",
+      "pythagoras",
+      "york",
+      "atlas",
+    ]);
+
+    expect(
+      isCompliantSatelliteNote("Isolated worktree patches adhered cleanly to scope.", out.summary)
+    ).toBe(true);
+    expect(isCompliantSatelliteNote("Half of the queue failed.", out.summary)).toBe(false);
+    expect(isCompliantSatelliteNote("Once verified, all cleared.", out.summary)).toBe(false);
+    expect(isCompliantSatelliteNote("", out.summary)).toBe(false);
+
+    const tampered = { ...out, summary: { ...out.summary, merged: 999 } };
+    expect(verifyReportHonesty(tampered, events).verified).toBe(false);
   });
 });

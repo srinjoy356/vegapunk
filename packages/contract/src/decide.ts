@@ -37,6 +37,11 @@ export const PolicySchema = z.object({
   autoMerge: z.boolean(),
   maxChangedLines: z.number().int().positive(),
   maxFixAttempts: z.number().int().min(1).max(10).optional(),
+  skipTestPaths: z.boolean().optional(),
+  blockedRules: z.array(z.string().min(1)).optional(),
+  minRoiDebtPerUsd: z.number().nonnegative().optional(),
+  negativeMemoryThreshold: z.number().int().min(1).max(10).optional(),
+  negativeMemoryDecayDays: z.number().positive().optional(),
   neverAutoMerge: z.array(z.string().min(1)),
   budget: z.object({
     maxUsd: z.number().positive(),

@@ -32,6 +32,12 @@ import {
 import type { LedgerWriter } from "@vegapunk/ledger";
 import { createCheckpointSaver, loadCheckpoint } from "./checkpoint.js";
 import { maybeInjectCrash } from "./crash-hook.js";
+import {
+  VegapunkSatelliteRuntime,
+  buildVegapunkAgentSpecs,
+  type SatelliteAgentId,
+} from "./crew-specs.js";
+import { VegapunkOmegaMemory } from "./memory.js";
 import { formatPrBody } from "./shaka.js";
 import type { YorkGovernor } from "./york.js";
 
@@ -54,6 +60,11 @@ export interface IssueWorkflowOutcome {
   decision?: DecisionOutcome;
 }
 
+export type ShakaExplainerOutput =
+  | string
+  | { rationale: string; costUsd?: number }
+  | undefined;
+
 export interface IssueWorkflowDeps {
   ports: PortBundle;
   ledger: LedgerWriter;
@@ -63,11 +74,19 @@ export interface IssueWorkflowDeps {
   extraGates?: readonly Gate[];
   gatePollIntervalMs?: number;
   gatePollMaxAttempts?: number;
+  stepDelayMs?: number;
+  memory?: VegapunkOmegaMemory;
+  projectKey?: string;
+  fixerModelId?: string;
+  pythagorasFeedbackSynthesizer?: (params: {
+    issue: SonarIssue;
+    failureSummary: string;
+  }) => Promise<{ hint: string | null; costUsd: number }>;
   shakaExplainer?: (params: {
     issue: SonarIssue;
     gateResults: readonly GateResult[];
     decision: DecisionOutcome;
-  }) => Promise<string | undefined>;
+  }) => Promise<ShakaExplainerOutput>;
 }
 
 const WORKFLOW_ID = "vegapunk-issue-v1";
@@ -210,13 +229,15 @@ export function buildIssueWorkflowDefinition(): AgentWorkflow {
   }).workflow;
 }
 
-/** Creates the deterministic ToolRegistry for the 10 active issue workflow steps. */
+/** Creates the deterministic + satellite-scoped ToolRegistry for the 10 active issue workflow steps. */
 export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
   const { ports, ledger, york } = deps;
   const registry = new ToolRegistry();
+  const crewRuntime = new VegapunkSatelliteRuntime(deps.fixerModelId);
   const pollIntervalMs = deps.gatePollIntervalMs ?? 5_000;
   // Spike S3 measured ~1m via SonarCloud Automatic Analysis; 36x5s = 3m gives safe headroom.
   const pollMaxAttempts = deps.gatePollMaxAttempts ?? 36;
+  const stepDelayMs = Math.max(0, deps.stepDelayMs ?? 0);
 
   const emitStepStarted = (issueKey: string, stepId: string, attempt: number) => {
     ledger.append({
@@ -230,7 +251,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     });
   };
 
-  const emitStepCompleted = (issueKey: string, stepId: string, attempt: number) => {
+  const emitStepCompleted = async (issueKey: string, stepId: string, attempt: number) => {
     ledger.append({
       subject: `${issueKey}:${stepId}`,
       attempt,
@@ -240,30 +261,87 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       message: `Step ${stepId} completed for ${issueKey}`,
       data: { stepId },
     });
+    if (stepDelayMs > 0) {
+      await ports.clock.sleep(stepDelayMs);
+    }
+  };
+
+  const emitHandoff = (
+    issueKey: string,
+    attempt: number,
+    fromAgent: SatelliteAgentId,
+    toAgent: SatelliteAgentId,
+    reason: string
+  ) => {
+    ledger.append({
+      subject: `${issueKey}:${fromAgent}->${toAgent}`,
+      attempt,
+      agent: fromAgent,
+      type: "agent_handoff",
+      issueKey,
+      message: `${fromAgent} -> ${toAgent}: ${reason}`,
+      data: { fromAgent, toAgent, reason },
+    });
+  };
+
+  const recordAuxLlmSpend = (
+    agent: SatelliteAgentId,
+    issueKey: string,
+    attempt: number,
+    costUsd: number
+  ) => {
+    if (!(costUsd > 0)) {
+      return;
+    }
+    const snap = york.recordLlmSpend(costUsd, ports.clock.now());
+    ledger.append({
+      subject: `${issueKey}:${agent}:budget`,
+      attempt,
+      agent: "york",
+      type: "budget_update",
+      issueKey,
+      message: `York recorded $${costUsd.toFixed(4)} auxiliary LLM spend from ${agent} ($${snap.usdSpent.toFixed(4)}/$${snap.maxUsd})`,
+      data: {
+        sourceAgent: agent,
+        usdSpent: snap.usdSpent,
+        tirionRuns: snap.tirionRuns,
+      },
+      evidence: { costUsd },
+    });
   };
 
   const registerStepTool = <TInput>(
+    owner: SatelliteAgentId,
     name: string,
     description: string,
     inputSchema: Record<string, string>,
     fn: (input: TInput) => unknown | Promise<unknown>
   ) => {
+    const stepTool = tool({
+      name,
+      description,
+      inputSchema,
+      execute: async (raw: JsonObject): Promise<JsonValue> =>
+        (await fn(raw as unknown as TInput)) as JsonValue,
+    });
+    crewRuntime.registerStepTool(owner, stepTool);
     registry.register(
       tool({
         name,
         description,
         inputSchema,
         execute: async (raw: JsonObject): Promise<JsonValue> =>
-          (await fn(raw as unknown as TInput)) as JsonValue,
+          crewRuntime.invoke<JsonValue>(owner, name, raw as Record<string, unknown>),
       })
     );
   };
 
   registerStepTool<{ issue: SonarIssue; attempt: number }>(
+    "shaka",
     "vp_claim",
     "Claim an issue idempotently and record CLAIMED state.",
     { issue: "object", shiftId: "string", attempt: "number" },
-    ({ issue, attempt }) => {
+    async ({ issue, attempt }) => {
       maybeInjectCrash("claim", "before", issue.key);
       emitStepStarted(issue.key, "claim", attempt);
       assertTransition("QUEUED", "CLAIMED", "shaka");
@@ -276,13 +354,21 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         state: "CLAIMED",
         message: `Shaka claimed ${issue.key} (${issue.severity} ${issue.type})`,
       });
-      emitStepCompleted(issue.key, "claim", attempt);
+      emitHandoff(
+        issue.key,
+        attempt,
+        "shaka",
+        "edison",
+        `Triaged ${issue.rule} (${issue.effortMinutes}m debt); assigning isolated worktree fix`
+      );
+      await emitStepCompleted(issue.key, "claim", attempt);
       maybeInjectCrash("claim", "after", issue.key);
       return { claimed: true, state: "CLAIMED" satisfies IssueState };
     }
   );
 
   registerStepTool<{ issueKey: string; baseRef: string; attempt: number }>(
+    "edison",
     "vp_prepare_wt",
     "Prepare an isolated git worktree and capture baseline test summary before edits.",
     { issueKey: "string", baseRef: "string", attempt: "number" },
@@ -297,13 +383,14 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       } catch (err) {
         beforeError = err instanceof Error ? err.message : String(err);
       }
-      emitStepCompleted(issueKey, "prepare_wt", attempt);
+      await emitStepCompleted(issueKey, "prepare_wt", attempt);
       maybeInjectCrash("prepare_wt", "after", issueKey);
       return { worktree, beforeSummary, beforeError };
     }
   );
 
   registerStepTool<{ issue: SonarIssue; worktree: string; attempt: number }>(
+    "edison",
     "vp_fix",
     "Invoke Edison (Tirion) in the isolated worktree.",
     { issue: "object", worktree: "string", attempt: "number" },
@@ -313,6 +400,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       const branch = `vegapunk/${issue.key}`;
       const existingPr = await ports.scm.findPullRequest(branch);
       if (existingPr && existingPr.state === "open") {
+        await emitStepCompleted(issue.key, "fix", attempt);
         return {
           ok: true,
           summary: `Reusing existing PR #${existingPr.number} branch ${branch}`,
@@ -321,6 +409,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       }
 
       if (!york.canRunFixer(ports.clock.now())) {
+        await emitStepCompleted(issue.key, "fix", attempt);
         return {
           ok: false,
           summary: york.snapshot(ports.clock.now()).stoppedReason ?? "Budget exhausted",
@@ -368,9 +457,16 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
           message: `Edison produced local fix for ${issue.key}: ${res.summary}`,
           evidence: { costUsd },
         });
+        emitHandoff(
+          issue.key,
+          attempt,
+          "edison",
+          "pythagoras",
+          "Worktree edit ready; handing off for Docker tests and scope check"
+        );
       }
 
-      emitStepCompleted(issue.key, "fix", attempt);
+      await emitStepCompleted(issue.key, "fix", attempt);
       maybeInjectCrash("fix", "after", issue.key);
       return {
         ok: res.ok,
@@ -391,6 +487,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     policy: Policy;
     attempt: number;
   }>(
+    "pythagoras",
     "vp_local_checks",
     "Run Pythagoras after-edit tests and scope gate checks.",
     {
@@ -548,17 +645,36 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
           (g) => g.gateId === "scope_ok" && g.status === "fail"
         );
         const diffBeforeRetry = await readWorktreeDiffSafe(worktree);
-        const feedback = formatPythagorasFeedback({
+        const rawFeedback = formatPythagorasFeedback({
           gates: check.gates,
           failureOutput: check.failureOutput,
           diff: diffBeforeRetry,
         });
+        let synthesizedHint: string | null = null;
+        if (deps.pythagorasFeedbackSynthesizer) {
+          const synth = await deps.pythagorasFeedbackSynthesizer({
+            issue,
+            failureSummary: rawFeedback,
+          });
+          synthesizedHint = synth.hint;
+          recordAuxLlmSpend("pythagoras", issue.key, currentAttempt, synth.costUsd);
+        }
+        const feedback = synthesizedHint
+          ? `Pythagoras diagnosis: ${synthesizedHint}\n\n${rawFeedback}`
+          : rawFeedback;
 
         if (scopeFailed) {
           await ports.worktree.reset(issue.key).catch(() => undefined);
         }
 
         currentAttempt += 1;
+        emitHandoff(
+          issue.key,
+          currentAttempt,
+          "pythagoras",
+          "edison",
+          `Checks failed (${check.gates.filter((g) => g.status !== "pass").map((g) => g.gateId).join(", ")}); returning diagnostics for retry ${currentAttempt}/${maxFixAttempts}`
+        );
         ledger.append({
           subject: issue.key,
           attempt: currentAttempt,
@@ -612,7 +728,16 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         }
       }
 
-      emitStepCompleted(issue.key, "local_checks", attempt);
+      if (check.localPassed) {
+        emitHandoff(
+          issue.key,
+          attempt,
+          "pythagoras",
+          "atlas",
+          "Docker tests & scope_ok green; handing off to Atlas for branch push & PR"
+        );
+      }
+      await emitStepCompleted(issue.key, "local_checks", attempt);
       maybeInjectCrash("local_checks", "after", issue.key);
       return {
         localPassed: check.localPassed,
@@ -629,6 +754,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     localPassed: boolean;
     attempt: number;
   }>(
+    "atlas",
     "vp_commit_push",
     "Push fix branch idempotently if local checks passed.",
     {
@@ -642,18 +768,18 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       emitStepStarted(issue.key, "commit_push", attempt);
       const branch = `vegapunk/${issue.key}`;
       if (!localPassed) {
-        emitStepCompleted(issue.key, "commit_push", attempt);
+        await emitStepCompleted(issue.key, "commit_push", attempt);
         maybeInjectCrash("commit_push", "after", issue.key);
         return { branch, commitSha: null };
       }
       const existing = await ports.scm.findPullRequest(branch);
       if (existing && existing.state !== "closed") {
-        emitStepCompleted(issue.key, "commit_push", attempt);
+        await emitStepCompleted(issue.key, "commit_push", attempt);
         maybeInjectCrash("commit_push", "after", issue.key);
         return { branch, commitSha: "existing-pr-branch" };
       }
       const { commitSha } = await ports.scm.pushBranch(worktree, branch);
-      emitStepCompleted(issue.key, "commit_push", attempt);
+      await emitStepCompleted(issue.key, "commit_push", attempt);
       maybeInjectCrash("commit_push", "after", issue.key);
       return { branch, commitSha };
     }
@@ -668,6 +794,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     localGates: GateResult[];
     attempt: number;
   }>(
+    "atlas",
     "vp_open_pr",
     "Idempotently find or open PR for the issue branch.",
     {
@@ -684,7 +811,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       emitStepStarted(issue.key, "open_pr", attempt);
 
       if (!localPassed) {
-        emitStepCompleted(issue.key, "open_pr", attempt);
+        await emitStepCompleted(issue.key, "open_pr", attempt);
         maybeInjectCrash("open_pr", "after", issue.key);
         return { prNumber: null, prUrl: null };
       }
@@ -706,15 +833,22 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       ledger.append({
         subject: issue.key,
         attempt,
-        agent: "edison",
+        agent: "atlas",
         type: "pr_opened",
         issueKey: issue.key,
         state: "PR_OPEN",
-        message: `PR #${pr.number} ready for ${issue.key}`,
+        message: `Atlas opened PR #${pr.number} for ${issue.key}`,
         evidence: { branch, prUrl: pr.url },
       });
+      emitHandoff(
+        issue.key,
+        attempt,
+        "atlas",
+        "pythagoras",
+        `PR #${pr.number} ready; handing off for SonarQube PR gate verification`
+      );
 
-      emitStepCompleted(issue.key, "open_pr", attempt);
+      await emitStepCompleted(issue.key, "open_pr", attempt);
       maybeInjectCrash("open_pr", "after", issue.key);
       return { prNumber: pr.number, prUrl: pr.url };
     }
@@ -729,6 +863,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     policy: Policy;
     attempt: number;
   }>(
+    "pythagoras",
     "vp_sonar_gate",
     "Poll SonarQube PR quality gate (read-only, idempotent).",
     {
@@ -745,7 +880,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       emitStepStarted(issue.key, "sonar_gate", attempt);
 
       if (!localPassed || prNumber === null) {
-        emitStepCompleted(issue.key, "sonar_gate", attempt);
+        await emitStepCompleted(issue.key, "sonar_gate", attempt);
         maybeInjectCrash("sonar_gate", "after", issue.key);
         return { gates: localGates, sonarUrl: null };
       }
@@ -838,10 +973,27 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
               };
 
       const extraResults: GateResult[] = [];
-      for (const extraGate of deps.extraGates ?? []) {
-        extraResults.push(
-          await extraGate.run({ issue, worktree, prNumber, policy })
+      if ((deps.extraGates ?? []).length > 0) {
+        emitHandoff(
+          issue.key,
+          attempt,
+          "pythagoras",
+          "lilith",
+          `PR #${prNumber} Sonar gates evaluated; handing off for adversarial diff review`
         );
+      }
+      for (const extraGate of deps.extraGates ?? []) {
+        const res = await extraGate.run({ issue, worktree, prNumber, policy });
+        extraResults.push(res);
+        const gateCost = res.evidence?.costUsd;
+        if (typeof gateCost === "number" && gateCost > 0) {
+          recordAuxLlmSpend(
+            res.gateId === "adversarial_check" ? "lilith" : "pythagoras",
+            issue.key,
+            attempt,
+            gateCost
+          );
+        }
       }
 
       const allGates = [
@@ -863,7 +1015,15 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         });
       }
 
-      emitStepCompleted(issue.key, "sonar_gate", attempt);
+      emitHandoff(
+        issue.key,
+        attempt,
+        (deps.extraGates ?? []).some((g) => g.id === "adversarial_check") ? "lilith" : "pythagoras",
+        "york",
+        "Evidence collected; handing off to York for policy disposition"
+      );
+
+      await emitStepCompleted(issue.key, "sonar_gate", attempt);
       maybeInjectCrash("sonar_gate", "after", issue.key);
       return { gates: allGates, sonarUrl: gateStatus.url ?? null };
     }
@@ -875,6 +1035,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     policy: Policy;
     attempt: number;
   }>(
+    "york",
     "vp_decide",
     "Pure deterministic merge decision via contract decide().",
     {
@@ -883,11 +1044,18 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       policy: "object",
       attempt: "number",
     },
-    ({ issue, gates, policy, attempt }) => {
+    async ({ issue, gates, policy, attempt }) => {
       maybeInjectCrash("decide", "before", issue.key);
       emitStepStarted(issue.key, "decide", attempt);
       const outcome = decide(gates, policy, issue);
-      emitStepCompleted(issue.key, "decide", attempt);
+      emitHandoff(
+        issue.key,
+        attempt,
+        "york",
+        outcome.decision === "MERGE" ? "atlas" : "shaka",
+        `Policy verdict: ${outcome.decision}`
+      );
+      await emitStepCompleted(issue.key, "decide", attempt);
       maybeInjectCrash("decide", "after", issue.key);
       return outcome;
     }
@@ -905,6 +1073,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     localPassed: boolean;
     attempt: number;
   }>(
+    "atlas",
     "vp_merge_or_queue",
     "Idempotently merge or label PR according to deterministic decision.",
     {
@@ -935,9 +1104,16 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       emitStepStarted(issue.key, "merge_or_queue", attempt);
 
       const baseState: IssueState = localPassed ? "PR_OPEN" : "VERIFIED";
-      const rationale = deps.shakaExplainer
+      const explainerRaw = deps.shakaExplainer
         ? await deps.shakaExplainer({ issue, gateResults: gates, decision })
         : undefined;
+      const rationale =
+        typeof explainerRaw === "string"
+          ? explainerRaw
+          : explainerRaw?.rationale;
+      if (typeof explainerRaw === "object" && explainerRaw?.costUsd) {
+        recordAuxLlmSpend("shaka", issue.key, attempt, explainerRaw.costUsd);
+      }
       let finalState: IssueState;
 
       if (decision.decision === "MERGE" && prNumber !== null) {
@@ -1007,7 +1183,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         });
       }
 
-      emitStepCompleted(issue.key, "merge_or_queue", attempt);
+      await emitStepCompleted(issue.key, "merge_or_queue", attempt);
       maybeInjectCrash("merge_or_queue", "after", issue.key);
       return {
         finalState,
@@ -1034,8 +1210,9 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     retryCostUsd?: number;
     attempt: number;
   }>(
+    "york",
     "vp_record",
-    "Finalize issue workflow outcome and clean up worktree.",
+    "Finalize issue workflow outcome, record Omega learning & cost metrics, and clean up worktree.",
     {
       issue: "object",
       outcome: "object",
@@ -1047,9 +1224,48 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       maybeInjectCrash("record", "before", issue.key);
       emitStepStarted(issue.key, "record", attempt);
       await ports.worktree.remove(issue.key);
-      emitStepCompleted(issue.key, "record", attempt);
-      maybeInjectCrash("record", "after", issue.key);
       const totalCostUsd = Number((costUsd + retryCostUsd).toFixed(6));
+
+      if (deps.memory && deps.projectKey) {
+        deps.memory.recordRuleOutcome({
+          projectKey: deps.projectKey,
+          rule: issue.rule,
+          merged: outcome.finalState === "MERGED",
+          costUsd: totalCostUsd,
+          now: ports.clock.now(),
+        });
+        const reasonSummary = outcome.decision.reasons.join("; ");
+        if (
+          outcome.finalState === "REJECTED" &&
+          VegapunkOmegaMemory.isSystemicConflictReason(reasonSummary, true)
+        ) {
+          const entry = await deps.memory.recordRuleConflict({
+            projectKey: deps.projectKey,
+            rule: issue.rule,
+            baseModel: deps.fixerModelId ?? "default",
+            reason: reasonSummary,
+            issueKey: issue.key,
+            costUsd: totalCostUsd,
+            recordedAt: ports.clock.now().toISOString(),
+          });
+          ledger.append({
+            subject: `${issue.key}:memory`,
+            attempt,
+            agent: "pythagoras",
+            type: "memory_updated",
+            issueKey: issue.key,
+            message: `Archived conflict pattern for ${issue.rule} (${entry.key.slice(0, 12)}) in Omega Negative Learning Store`,
+            data: {
+              rule: issue.rule,
+              projectKey: deps.projectKey,
+              skipKey: entry.key,
+            },
+          });
+        }
+      }
+
+      await emitStepCompleted(issue.key, "record", attempt);
+      maybeInjectCrash("record", "after", issue.key);
       return {
         issueKey: issue.key,
         finalState: outcome.finalState,
@@ -1066,7 +1282,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
   return registry;
 }
 
-/** Creates an AgentWorkflowRunner wired with atomic disk checkpoints for one issue. */
+/** Creates an AgentWorkflowRunner wired with atomic disk checkpoints and declared satellite AgentSpecs. */
 export function createIssueRunner(
   deps: IssueWorkflowDeps,
   issueKey: string,
@@ -1080,7 +1296,7 @@ export function createIssueRunner(
   const saver = createCheckpointSaver(deps.stateDir, issueKey, shiftId);
   return new AgentWorkflowRunner({
     runtime,
-    agents: [],
+    agents: buildVegapunkAgentSpecs(deps.fixerModelId),
     journal: false,
     onEvent: saver,
   });

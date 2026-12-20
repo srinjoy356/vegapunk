@@ -57,9 +57,23 @@ export interface MorningReportSummary {
   failures: FailureEntry[];
 }
 
+export type ReportSatelliteKey =
+  | "shaka"
+  | "edison"
+  | "pythagoras"
+  | "york"
+  | "atlas"
+  | "lilith";
+
 export interface MorningReportOptions {
-  satelliteNotes?: Partial<Record<"shaka" | "edison" | "pythagoras" | "york" | "atlas" | "lilith", string>>;
+  satelliteNotes?: Partial<Record<ReportSatelliteKey, string>>;
   sonarEvidence?: SonarBeforeAfterEvidence;
+}
+
+export interface ReportHonestyAudit {
+  verified: boolean;
+  mismatches: string[];
+  sanitizedSatellites: ReportSatelliteKey[];
 }
 
 export interface MorningReportOutput {
@@ -68,4 +82,5 @@ export interface MorningReportOutput {
   html: string;
   discordMessage: string;
   sonarEvidence?: SonarBeforeAfterEvidence;
+  sanitizedSatellites?: ReportSatelliteKey[];
 }
