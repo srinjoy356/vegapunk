@@ -85,8 +85,10 @@ export function buildTirionPrompt(
     "",
     "Constraints:",
     "- Keep changes minimal, scoped to the issue and directly related tests, and preserve exact semantics (do NOT break loop indexing or edge cases).",
-    "- Read and edit ONLY the target file path inside the worktree above.",
-    "- Do NOT run npm, pnpm, node, tsc, build, lint, or test commands in this bare worktree (dependencies are not installed locally; Vegapunk's isolated Docker runner executes the full build, lint, types, and test suite automatically right after you finish).",
+    "- Read and edit ONLY the target file path inside the worktree above; NEVER create temporary helper scripts (.py, .js, .sh) inside the worktree.",
+    "- Avoid ESLint-forbidden `void` expressions on ignored promises, and keep regex literal closing `/` delimiters intact.",
+    "- Do NOT run any git commands (never git add, git commit, git push, git checkout, or git reset) — leave your edits uncommitted in the worktree.",
+    "- Do NOT run npx, npm, pnpm, node, tsc, eslint, build, lint, or test commands in this bare worktree (dependencies are not installed locally; Vegapunk's isolated Docker runner executes the full build, lint, types, and test suite automatically right after you finish).",
     "- Read the surrounding function carefully, apply the minimal behavior-preserving edit, re-read the edited lines to confirm correctness, and stop.",
     "- Do not commit, push, or modify unrelated files or secrets.",
     "- Summarize the exact change made and the exact file path edited.",
@@ -177,13 +179,16 @@ export class TirionFixerAdapter implements FixerPort {
     const timeoutSec = Math.max(30, Math.floor(this.timeoutMs / 1000));
     const prompt = buildTirionPrompt(req.issue, req.attempt, req.worktree, req.feedback);
 
+    const useEnvProviderProfile = this.providerProfile === "ollama";
     const args =
       this.baseArgs.length > 0
         ? [...this.baseArgs]
         : [
             "-C",
             req.worktree,
-            ...(this.providerProfile ? ["--build-provider-profile", this.providerProfile] : []),
+            ...(this.providerProfile && !useEnvProviderProfile
+              ? ["--build-provider-profile", this.providerProfile]
+              : []),
             ...(this.model ? ["--build-base-model", this.model] : []),
             "--mode",
             "build",
@@ -193,9 +198,16 @@ export class TirionFixerAdapter implements FixerPort {
             "result-json",
             "--timeout",
             String(timeoutSec),
+            "--extra-instructions",
+            "Bare git worktree without node_modules: do not execute npm, pnpm, npx, node, tsc, eslint, git, or test commands.",
             "--prompt",
             "-",
           ];
+
+    const effectiveEnv =
+      useEnvProviderProfile && !this.modelEnv.TIRION_BUILD_PROVIDER_PROFILE
+        ? { ...this.modelEnv, TIRION_BUILD_PROVIDER_PROFILE: "ollama" }
+        : this.modelEnv;
 
     const profile = createShellSubagentProfile({
       id: `edison-tirion-${req.issue.key}`,
@@ -203,7 +215,7 @@ export class TirionFixerAdapter implements FixerPort {
       command: this.command,
       args,
       cwd: req.worktree,
-      env: this.modelEnv,
+      env: effectiveEnv,
       timeoutMs: this.timeoutMs,
     });
 
@@ -242,7 +254,7 @@ export class TirionFixerAdapter implements FixerPort {
         parsed?.final_text?.trim() ||
         (exitOk
           ? `Tirion completed fix for ${req.issue.key}`
-          : stderr.trim() || `Tirion exited with status ${finished.status}`),
+          : stderr.trim().slice(-1200) || `Tirion exited with status ${finished.status}`),
       costUsd,
       ...(parsed?.session_id ? { sessionId: parsed.session_id } : {}),
       ...(parsed?.usage?.turn?.input_tokens !== undefined

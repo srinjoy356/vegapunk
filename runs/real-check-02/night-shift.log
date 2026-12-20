@@ -25,7 +25,7 @@
 - When `withEmails` is `false`: both versions return `''` (empty string), identical behavior
 - The empty alternative was not providing meaningful matching functionality
 
-**File:** `C:\Users\Sourjya Saha\Desktop\Vegapunk\.vegapunk\wt\real-check-02\AaKIaQj8v2QS2ug_3gwS\src\rules.ts` (line 648)
+**File:** `<WORKSPACE>\.vegapunk\wt\real-check-02\AaKIaQj8v2QS2ug_3gwS\src\rules.ts` (line 648)
 2026-12-20T16:07:46+05:30 #0012 system     step_completed (AaKIaQj8v2QS2ug_3gwS) | Step fix completed for AaKIaQj8v2QS2ug_3gwS
 2026-12-20T16:07:46+05:30 #0013 system     step_started (AaKIaQj8v2QS2ug_3gwS) | Step local_checks started for AaKIaQj8v2QS2ug_3gwS
 2026-12-20T16:07:54+05:30 #0014 pythagoras gate_result (AaKIaQj8v2QS2ug_3gwS) | Gate tests_green: fail (Tests failed (1 failed after edit vs 0 before))

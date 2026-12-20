@@ -12,7 +12,7 @@
 
 **Exact change made:**
 - **Removed** line 326: `i = j - 1;` from `src/helpers.ts` in the `scanLastPossibleEmStrongDelClosers` function
-- **File**: `C:\Users\Sourjya Saha\Desktop\Vegapunk\.vegapunk\wt\real-check-03\AaKIaQi2v2QS2ug_3gv6\src\helpers.ts`
+- **File**: `<WORKSPACE>\.vegapunk\wt\real-check-03\AaKIaQi2v2QS2ug_3gv6\src\helpers.ts`
 
 This resolves SonarQube issue `typescript:S2310` (CODE_SMELL, MAJOR severity) while preserving exact runtime semantics - the `lastPossibleEmStrongCloserIndex` and `lastPossibleDelCloserIndex` values remain identical because the loop's final stored index is the position of the last qualifying delimiter character in either approach.
 2026-12-20T17:14:57+05:30 #0012 system     step_completed (AaKIaQi2v2QS2ug_3gv6) | Step fix completed for AaKIaQi2v2QS2ug_3gv6

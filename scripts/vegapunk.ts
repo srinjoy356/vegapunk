@@ -386,7 +386,14 @@ export async function runRealShiftCommand(
           timeoutMs: policy.budget.tirionTimeoutMs,
           model: env.TIRION_MODEL,
           providerProfile: env.TIRION_PROVIDER_PROFILE,
-          modelEnv: env.NVIDIA_API_KEY ? { NVIDIA_API_KEY: env.NVIDIA_API_KEY } : {},
+          modelEnv: {
+            ...(env.NVIDIA_API_KEY ? { NVIDIA_API_KEY: env.NVIDIA_API_KEY } : {}),
+            ...(env.OLLAMA_HOST ? { OLLAMA_HOST: env.OLLAMA_HOST } : {}),
+            ...(env.LOCALAPPDATA ? { LOCALAPPDATA: env.LOCALAPPDATA } : {}),
+            ...(env.TIRION_BUILD_PROVIDER_PROFILE
+              ? { TIRION_BUILD_PROVIDER_PROFILE: env.TIRION_BUILD_PROVIDER_PROFILE }
+              : {}),
+          },
         });
         return {
           issueSource,

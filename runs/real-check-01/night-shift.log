@@ -11,7 +11,7 @@
 2026-12-20T16:00:44+05:30 #0011 edison     fix_produced (AaKIaQifv2QS2ug_3gv5) [FIXED_LOCAL] | Edison produced local fix for AaKIaQifv2QS2ug_3gv5: The fix has been applied successfully. Here's a summary:
 
 **Exact change made:**
-- **File:** `C:\Users\Sourjya Saha\Desktop\Vegapunk\.vegapunk\wt\real-check-01\AaKIaQifv2QS2ug_3gv5\src\Instance.ts`
+- **File:** `<WORKSPACE>\.vegapunk\wt\real-check-01\AaKIaQifv2QS2ug_3gv5\src\Instance.ts`
 - **Line 406:** Changed `this.walkTokensWithExtensions(tokens, opt.walkTokens, opt.extensions);` to `void this.walkTokensWithExtensions(tokens, opt.walkTokens, opt.extensions);`
 
 **Why this fix:**

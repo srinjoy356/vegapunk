@@ -393,7 +393,7 @@ process.stdout.write(JSON.stringify({
   schema_version: 1,
   session_id: "sess_flags",
   outcome: { status: "completed" },
-  final_text: "args=" + process.argv.slice(2).join(" ")
+  final_text: "profile=" + (process.env.TIRION_BUILD_PROVIDER_PROFILE ?? "") + " args=" + process.argv.slice(2).join(" ")
 }));
 `,
         "utf8"
@@ -423,6 +423,33 @@ process.stdout.write(JSON.stringify({
       expect(flagsRes.ok).toBe(true);
       expect(flagsRes.summary).toContain("--build-provider-profile nvidia");
       expect(flagsRes.summary).toContain("--build-base-model nvidia/nemotron-3.5-lightning-30b-a3b");
+      expect(flagsRes.summary).toContain("--extra-instructions");
+
+      const ollamaAdapter = new TirionFixerAdapter({
+        stateDir: dir,
+        command: wrapper,
+        providerProfile: "ollama",
+        model: "qwen3.5:9b",
+        timeoutMs: 30_000,
+      });
+      const ollamaRes = await ollamaAdapter.fix({
+        issue: {
+          key: "VP-44",
+          rule: "ts:S2310",
+          type: "CODE_SMELL",
+          severity: "MAJOR",
+          file: "src/helpers.ts",
+          message: "loop counter",
+          effortMinutes: 5,
+        },
+        worktree: wt,
+        attempt: 1,
+      });
+      ollamaAdapter.dispose();
+      expect(ollamaRes.ok).toBe(true);
+      expect(ollamaRes.summary).toContain("profile=ollama");
+      expect(ollamaRes.summary).not.toContain("--build-provider-profile");
+      expect(ollamaRes.summary).toContain("--build-base-model qwen3.5:9b");
     } finally {
       if (prevGh === undefined) delete process.env.GITHUB_TOKEN;
       else process.env.GITHUB_TOKEN = prevGh;
