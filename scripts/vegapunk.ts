@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -282,6 +290,11 @@ export async function runFakeShiftCommand(
   };
 
   if (stepDelayMs > 0) {
+    const baseClock = ports.clock;
+    ports.clock = {
+      now: () => baseClock.now(),
+      sleep: (ms: number) => new Promise((r) => setTimeout(r, ms)),
+    };
     console.error(
       `[vegapunk --fake] Daemon PID ${process.pid} started (stepDelayMs=${stepDelayMs}). Run 'kill -9 ${process.pid}' in another terminal to trigger real BLACKOUT & resume.`
     );
@@ -615,7 +628,7 @@ export async function runStatusCommand(
   const scm = new GitHubScmAdapter({ config: githubConfig, fetchImpl });
 
   const [openIssues, debtMinutes, mainStatus] = await Promise.all([
-    issueSource.listOpenIssues(Math.max(limit * 3, 20)),
+    issueSource.listOpenIssues(Math.min(500, Math.max(limit * 10, 200))),
     quality.projectDebtMinutes(),
     scm.mainStatus(),
   ]);
@@ -817,6 +830,134 @@ export function runKillSwitchCommand(
   return { exitCode: 0, stateDir };
 }
 
+function readOptionalJson(filePath: string): Record<string, unknown> | null {
+  if (!existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractReportSatelliteNotes(reportPath: string): Record<string, string> | null {
+  if (!existsSync(reportPath)) return null;
+  const raw = readFileSync(reportPath, "utf8");
+  const idx = raw.indexOf("## Satellite Sign-Off");
+  if (idx === -1) return null;
+  const allowed = new Set(["shaka", "edison", "pythagoras", "lilith", "york", "atlas"]);
+  const notes: Record<string, string> = {};
+  for (const line of raw.slice(idx).split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("- **")) continue;
+    const body = trimmed.slice(4);
+    const colonIn = body.indexOf(":**");
+    const colonOut = body.indexOf("**:");
+    const sepIdx =
+      colonIn !== -1 && (colonOut === -1 || colonIn < colonOut) ? colonIn : colonOut;
+    if (sepIdx <= 0) continue;
+    const name = body.slice(0, sepIdx).trim().toLowerCase();
+    const note = body.slice(sepIdx + 3).trim();
+    if (allowed.has(name) && note) {
+      notes[name] = note;
+    }
+  }
+  return Object.keys(notes).length > 0 ? notes : null;
+}
+
+export interface ReplayBundleShiftEntry {
+  id: string;
+  source: "runs" | "fixtures";
+  eventCount: number;
+  updatedAt: string;
+  hasHeartbeat: boolean;
+  hasReport: boolean;
+  hasSonarEvidence: boolean;
+}
+
+/**
+ * Exports scrubbed multi-run replay artifacts (`index.json`, `<id>.jsonl`, `<id>.meta.json`)
+ * into `apps/city/public/shifts` (or `--out`) so static Egghead City builds support multi-run switching.
+ */
+export function runReplayBundleCommand(
+  args: readonly string[],
+  repoRoot: string = process.cwd(),
+  env: Readonly<Record<string, string | undefined>> = process.env
+): { exitCode: number; outDir: string; shifts: ReplayBundleShiftEntry[] } {
+  const runsDir = resolve(repoRoot, getArg(args, "--runs-dir") ?? "runs");
+  const outDir = resolve(
+    repoRoot,
+    getArg(args, "--out") ?? join("apps", "city", "public", "shifts")
+  );
+  if (args.includes("--clean") && existsSync(outDir)) {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+  mkdirSync(outDir, { recursive: true });
+
+  const candidates: Array<ReplayBundleShiftEntry & { mtimeMs: number }> = [];
+  const extraSecrets = collectExtraSecrets(env);
+  const dirs = existsSync(runsDir)
+    ? readdirSync(runsDir, { withFileTypes: true }).filter((d) => d.isDirectory())
+    : [];
+
+  for (const entry of dirs) {
+    const dir = join(runsDir, entry.name);
+    const liveLedger = join(dir, "ledger.jsonl");
+    const scrubbedLedger = join(dir, "ledger.scrubbed.jsonl");
+    const sourceLedger = existsSync(scrubbedLedger)
+      ? scrubbedLedger
+      : existsSync(liveLedger)
+        ? liveLedger
+        : null;
+    if (!sourceLedger) continue;
+
+    const targetJsonl = join(outDir, `${entry.name}.jsonl`);
+    const scrubbed = scrubLedgerFile(sourceLedger, targetJsonl, {
+      extraLocalPaths: [repoRoot],
+      extraSecrets,
+    });
+    const before = readOptionalJson(join(dir, "sonar-before.json"));
+    const after = readOptionalJson(join(dir, "sonar-after.json"));
+    const sonarEvidence =
+      before || after
+        ? { ...(before ? { before } : {}), ...(after ? { after } : {}) }
+        : null;
+    const satelliteNotes = extractReportSatelliteNotes(join(dir, "report.md"));
+    writeFileSync(
+      join(outDir, `${entry.name}.meta.json`),
+      `${JSON.stringify({ sonarEvidence, satelliteNotes }, null, 2)}\n`,
+      "utf8"
+    );
+
+    const st = statSync(sourceLedger);
+    const hasHeartbeat =
+      existsSync(join(repoRoot, ".vegapunk", entry.name, "heartbeat.json")) ||
+      existsSync(join(repoRoot, ".vegapunk", "heartbeat.json"));
+    candidates.push({
+      id: entry.name,
+      source: "runs",
+      eventCount: scrubbed.eventsWritten,
+      updatedAt: new Date(st.mtimeMs).toISOString(),
+      mtimeMs: st.mtimeMs,
+      hasHeartbeat,
+      hasReport: existsSync(join(dir, "report.md")) || existsSync(join(dir, "report.html")),
+      hasSonarEvidence: Boolean(before || after),
+    });
+  }
+
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const shifts: ReplayBundleShiftEntry[] = candidates.map(({ mtimeMs: _omit, ...rest }) => rest);
+  writeFileSync(
+    join(outDir, "index.json"),
+    `${JSON.stringify({ shifts }, null, 2)}\n`,
+    "utf8"
+  );
+  console.log(JSON.stringify({ action: "replay-bundle", outDir, count: shifts.length, shifts }, null, 2));
+  return { exitCode: 0, outDir, shifts };
+}
+
 export async function runCli(
   args: readonly string[],
   repoRoot: string = process.cwd()
@@ -854,6 +995,10 @@ export async function runCli(
     return (await runSnapshotCommand(args.slice(1), repoRoot, process.env)).exitCode;
   }
 
+  if (cmd === "replay-bundle") {
+    return runReplayBundleCommand(args.slice(1), repoRoot, process.env).exitCode;
+  }
+
   if (cmd === "kill-switch") {
     return runKillSwitchCommand(args.slice(1), repoRoot).exitCode;
   }
@@ -869,7 +1014,7 @@ export async function runCli(
   }
 
   console.error(
-    "Usage: pnpm vegapunk <shift [--fake [--step-delay-ms <ms>]] | doctor | status | snapshot | scrub | report | kill-switch | watchdog> [options]"
+    "Usage: pnpm vegapunk <shift [--fake [--step-delay-ms <ms>]] | doctor | status | snapshot | scrub | report | replay-bundle | kill-switch | watchdog> [options]"
   );
   return 2;
 }

@@ -1,5 +1,7 @@
 # Vegapunk — Night Shift Autonomous Remediation Crew
 
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/srinjoy356/vegapunk)
+
 An autonomous crew of six AI agents (named after Vegapunk's satellites) that works overnight on a real open-source repository's open SonarQube issues. **Tirion** writes the fixes, **Omega** keeps every issue workflow crash-safe and resumable, **SonarQube Cloud** and a **no-network Docker verifier** deterministically gate every change, and **Egghead City** + the **Morning Report** provide a real-time and replayable **read-only projection of the ledger**.
 
 Built for the [WeMakeDevs Night Shift Hackathon](https://www.wemakedevs.org/hackathons/nightshift) (Dec 17–23, 2026).
@@ -10,13 +12,13 @@ Built for the [WeMakeDevs Night Shift Hackathon](https://www.wemakedevs.org/hack
 
 | Resource | URL | Notes |
 | --- | --- | --- |
-| **Vegapunk Repository** | https://github.com/srinjoy356/vegapunk | Main monorepo (`main` protected by CI + Sonar gate) |
-| **Vegapunk SonarQube Cloud** | https://sonarcloud.io/project/overview?id=srinjoy356_vegapunk | Quality gate for the Vegapunk codebase itself |
-| **Target Fork Repository** | https://github.com/Sourjya-Saha/marked | Fork of `markedjs/marked` (default branch: `master`) |
-| **Target SonarQube Cloud** | https://sonarcloud.io/project/overview?id=Sourjya-Saha_marked | Live target backlog (`104` open issues, `552m` tech debt after PR #3) |
-| **First Merged Autonomous PR** | https://github.com/Sourjya-Saha/marked/pull/3 | `day3-live-09`: `typescript:S2310` fixed by Tirion, gated by SonarCloud, auto-merged |
+| **Vegapunk Repository** | https://github.com/srinjoy356/vegapunk | Main monorepo (`main` protected by CI + Sonar gate, **frozen Dec 22 evening**) |
+| **Vegapunk SonarQube Cloud** | https://sonarcloud.io/project/overview?id=srinjoy356_vegapunk | Quality gate for Vegapunk itself (`Quality Gate: Passed`, 0 open issues) |
+| **Active Target Fork (`darkreader`)** | https://github.com/srinjoy356/darkreader | Fork of `darkreader/darkreader` (`main` branch, `230` `.ts/.tsx` files in `src/`, `2.8s` offline unit tests + `eslint`) |
+| **Active Target SonarQube Cloud** | https://sonarcloud.io/project/overview?id=srinjoy356_darkreader | `186` open issues (`685m` debt) -> `79` non-regex non-S9383 `src/` issues queued after triage filter |
+| **Original Showcase Target (`marked`)** | https://github.com/Sourjya-Saha/marked | Historical fork of `markedjs/marked` (`master`); `day3-live-09` fixed `typescript:S2310` via [PR #3](https://github.com/Sourjya-Saha/marked/pull/3) |
 
-> **Zero-spam rule:** PRs are **only** opened against our fork (`Sourjya-Saha/marked`), never against upstream `markedjs/marked`.
+> **Zero-spam rule:** PRs are **only** opened against our controlled forks (`srinjoy356/darkreader` or `Sourjya-Saha/marked`), never against upstream repositories.
 
 ---
 
@@ -37,15 +39,17 @@ flowchart LR
 
 ### The Crew
 
-| Satellite | Module(s) | Role | Deterministic vs LLM |
+Every satellite runs under its own explicit runtime `AgentSpec` tool allowlist enforced by **`VegapunkSatelliteRuntime`** (`packages/core/src/crew-specs.ts`) via `@future-agi/omega-core`'s `effectiveAgentTools` + `ToolRegistry({ toolErrors: "raise" })`, emits real **`agent_handoff`** ledger events between crew members, and charges all optional LLM calls to **`YorkGovernor`**.
+
+| Satellite | Module(s) | Tool Allowlist (`AgentSpec`) | Deterministic vs LLM Breakdown |
 | --- | --- | --- | --- |
-| **Shaka** | `packages/core/src/shaka.ts`, `packages/contract/src/decide.ts` | Chief triage, prioritization & final merge disposition (`decide()`) | Pure deterministic `decide()`; optional `tools: []` Omega rationale |
-| **Edison** | `packages/core/src/tirion-fixer.ts` | Runs headless `tirion` inside isolated git worktrees via Omega `SubagentSupervisor` + `LocalSandbox` | Headless Tirion LLM (`nvidia/nemotron-3.5-lightning-30b-a3b`) |
-| **Pythagoras** | `packages/gates/src/test-runner.ts`, `gates.ts`, `pr-gates.ts` | Runs `--network=none` Docker test suite before/after, checks diff scope, polls SonarCloud PR gate, feeds failure output back to Edison (`maxFixAttempts: 3`) | Pure deterministic tools & gates |
-| **Lilith** | `packages/core/src/lilith.ts` | Tier 2 red-team / adversarial check (`adversarial_check`) inspecting git diffs for suppressed checks, skipped tests, `eval`, leaked secrets | Deterministic pattern checks + Omega diff audit |
-| **York** | `packages/core/src/york.ts` | Budget (`maxUsd`, `maxTirionRuns`, `shiftHours`), pacing, and emergency kill-switch governor | Pure deterministic code |
-| **Atlas** | `packages/core/src/daemon.ts`, `packages/gates/src/github.ts` | Post-merge patrol polling `main`/`master` CI + Sonar status and opening idempotent revert PRs if red | Pure deterministic code |
-| **Punk Records** | `packages/ledger/src/index.ts` | Append-only JSONL `ledger.jsonl`, `night-shift.log`, `ledger.scrubbed.jsonl`, atomic `.vegapunk/heartbeat.json` | Pure deterministic storage |
+| **Shaka** | `packages/core/src/shaka.ts`, `memory.ts`, `packages/contract/src/decide.ts` | `vp_claim`, `vp_explain_decision` (reads Sonar/Omega memory; **cannot edit, run tests, or merge**) | **Deterministic:** neutral cold-start + ledger-measured per-rule ROI (`rule-metrics.json`), `skipTestPaths`, decaying `FileOmegaNegativeLearningStore` (`>= 2` rejections / `7d`), final `decide()`. **Optional LLM:** rationale text only (`explainDecisionWithShakaDetailed`, `tools: []`) |
+| **Edison** | `packages/core/src/tirion-fixer.ts`, `crew-specs.ts` | `vp_prepare_wt`, `vp_fix` | **Headless Tirion LLM (`nvidia/nemotron-3.5-lightning-30b-a3b`)** inside isolated git worktrees via Omega `SubagentSupervisor` + `LocalSandbox` (`inheritEnv: false`) |
+| **Pythagoras** | `packages/gates/src/test-runner.ts`, `gates.ts`, `pr-gates.ts`, `core/src/issue-workflow.ts` | `vp_local_checks`, `vp_sonar_gate`, `vp_synthesize_feedback` | **Deterministic gates:** baseline & post-edit `--network=none` Docker test suite, `scope_ok`, SonarCloud PR gate polling. **Optional LLM:** concise retry feedback summary (`synthesizePythagorasFeedbackWithOmega`) fed back to Edison |
+| **Lilith** | `packages/core/src/lilith.ts` | `vp_adversarial_check` | **Deterministic:** diff scan for skipped tests, `@ts-ignore`/`eslint-disable`, `eval`, leaked secrets. **Optional LLM (`fail-closed`):** Omega diff & adversarial audit (`inconclusive` on agent error/bad JSON — never auto-passes) |
+| **York** | `packages/core/src/york.ts` | `vp_decide`, `vp_record` | **Pure deterministic code:** tracks **all** LLM spend (Edison + Shaka/Pythagoras/Lilith), per-rule metrics, pacing caps (`maxUsd`, `maxTirionRuns`, `shiftHours`), and emergency kill-switch |
+| **Atlas** | `packages/core/src/daemon.ts`, `packages/gates/src/github.ts` | `vp_commit_push`, `vp_open_pr`, `vp_merge_or_queue`, `vp_patrol_main` | **Pure deterministic code:** the only satellite with git commit/push, PR open, squash-merge, and post-merge `main`/`master` revert authority |
+| **Punk Records & Report** | `packages/ledger/src/index.ts`, `packages/report/src/generator.ts` | Ledger & report pipeline | **Pure deterministic storage + guarded flavor:** `isCompliantSatelliteNote` rejects numerals/`$`/`%`/quantifiers/`once..no`/outcome contradictions (falls back deterministically), `verifyReportHonesty` matches ledger numbers, and SHA-256 `reportHashes` (`markdownSha256`, `htmlSha256`, `discordSha256`) are saved in `report_written` |
 
 ### Monorepo Layout
 
@@ -120,12 +124,12 @@ Required environment variables in `.env`:
 | `SONAR_TOKEN` | Aritra (`gates` + CI) | SonarQube Cloud Bearer token (masked in all logs) |
 | `SONAR_ORGANIZATION` | CI (`srinjoy356`) | Vegapunk CI org (kept isolated from target queries) |
 | `SONAR_PROJECT_KEY` | CI (`srinjoy356_vegapunk`) | Vegapunk SonarQube Cloud project key |
-| `TARGET_REPO_URL` | Sourjya / Aritra | `https://github.com/Sourjya-Saha/marked` |
-| `TARGET_DEFAULT_BRANCH` | Sourjya / Aritra | `master` |
-| `TARGET_SONAR_KEY` | Sourjya / Aritra | `Sourjya-Saha_marked` |
+| `TARGET_REPO_URL` | Sourjya / Aritra | `https://github.com/srinjoy356/darkreader` |
+| `TARGET_DEFAULT_BRANCH` | Sourjya / Aritra | `main` |
+| `TARGET_SONAR_KEY` | Sourjya / Aritra | `srinjoy356_darkreader` |
 | `TARGET_SONAR_ORGANIZATION` | Optional | Leave unset if SonarCloud auto-resolves by `TARGET_SONAR_KEY` |
-| `TARGET_TEST_CMD` | Sourjya / Aritra | `npm test` |
-| `TARGET_GITHUB_TOKEN` | Sourjya / Aritra | Fork-scoped GitHub fine-grained PAT (`Contents` + `Pull requests` on `Sourjya-Saha/marked` **only**) |
+| `TARGET_TEST_CMD` | Sourjya / Aritra | `npm test && npm run lint` |
+| `TARGET_GITHUB_TOKEN` | Sourjya / Aritra | Fork-scoped GitHub fine-grained PAT (`Contents` + `Pull requests` on `srinjoy356/darkreader` **only**) |
 | `SONAR_GATE_POLL_INTERVAL_MS` | Optional (`gates`) | Default `5000` (5s) |
 | `SONAR_GATE_TIMEOUT_MS` | Optional (`gates`) | Default `180000` (3 min, 3x Spike S3 baseline) |
 
@@ -156,11 +160,10 @@ Pythagoras runs target repository tests inside `vegapunk-target-runner:latest` u
 
 ### Clone Target Repo Locally (for Image Build & Worktrees)
 
-```powershell
-if (-not (Test-Path .vegapunk\target-repo)) {
-  git clone --branch master https://github.com/Sourjya-Saha/marked .vegapunk\target-repo
-}
-```
+# Clone target repo locally for Docker runner build & git worktrees
+if [ ! -d .vegapunk/target-repo ]; then
+  git clone --branch main https://github.com/srinjoy356/darkreader .vegapunk/target-repo
+fi
 
 ### Build & Verify Isolation (PowerShell — Windows)
 
@@ -192,7 +195,7 @@ docker run --rm --network=none --read-only --tmpfs=/tmp:rw,exec,nosuid,nodev,siz
 docker run --rm --network=none --read-only --tmpfs=/tmp:rw,exec,nosuid,nodev,size=512m \
   --cap-drop=ALL --security-opt=no-new-privileges:true --memory=2g --pids-limit=256 --cpus=2 \
   -v "$(pwd)/.vegapunk/target-repo:/workspace:ro" \
-  -e VEGAPUNK_TEST_CMD="npm test" \
+  -e VEGAPUNK_TEST_CMD="npm test && npm run lint" \
   vegapunk-target-runner:latest
 ```
 
@@ -241,6 +244,54 @@ pnpm --filter @vegapunk/city preview
 
 ---
 
+## 10-Minute Judge Reproduction Guide (Codespaces / Zero-Secret + BYOK)
+
+Click **[Open in GitHub Codespaces](https://codespaces.new/srinjoy356/vegapunk)** (`.devcontainer/devcontainer.json` provisions Node 22, pnpm, Docker-in-Docker, and forwarded ports `5173`/`4173` with zero secrets) or run from a clean Linux/macOS clone:
+
+### Path A: Zero-Secret Judge Pull-the-Plug Test (`.devcontainer` or Local)
+
+```bash
+pnpm install --frozen-lockfile && pnpm build
+pnpm vegapunk doctor                       # Verifies judgeFakeModeReady vs BYOK readiness without printing secrets
+pnpm --filter @vegapunk/city dev           # Start Egghead City at http://localhost:5173
+```
+
+In a second terminal, run the interactive pull-the-plug showcase:
+
+```bash
+# Terminal 2: pauses cleanly between real Omega supersteps and prints the live Daemon PID
+pnpm vegapunk shift --fake --clean --step-delay-ms 2500 --shift-id judge-plug
+
+# Terminal 3 (while Terminal 2 is running mid-issue): kill the daemon abruptly
+kill -9 <DAEMON_PID>
+# Watch Egghead City detect stale .vegapunk/judge-plug/heartbeat.json -> BLACKOUT after 15s
+
+# Terminal 2: resume without --clean -> restores checkpoints, logs crash_detected + shift_resumed + step_retried_after_crash, finishes 0 duplicate PRs
+pnpm vegapunk shift --fake --shift-id judge-plug
+```
+
+Also verify the automated multi-boundary `SIGKILL` chaos matrix:
+
+```bash
+pnpm vitest run packages/core/src/kill-resume.test.ts
+```
+
+> **Explicit Real vs Synthetic Boundary (`--fake` mode):**
+> - **Real:** Omega `AgentWorkflowRunner` state machine, `.vegapunk/<shiftId>/checkpoints/*.json`, `pid-lock.ts` stale-PID detection, `heartbeat.json` blackout detection, `ledger.jsonl` atomic append/recovery, `YorkGovernor` budgets & `rule-metrics.json`, `VegapunkSatelliteRuntime` allowlists, `FileOmegaNegativeLearningStore`, `generateMorningReport` + `verifyReportHonesty` + SHA-256 `reportHashes`, and Egghead City UI rendering.
+> - **Synthetic (`synthetic: true` in every event):** `createShowcaseFakePorts()` substitutes in-memory GitHub/Sonar/Docker/Tirion ports for `VP-101`..`VP-108` so no external tokens are needed.
+
+### Path B: Live BYOK Path (10-Minute Real Fix with Your Own Keys)
+
+1. `cp .env.example .env` and fill `NVIDIA_API_KEY`, `SONAR_TOKEN`, and a fork-scoped `TARGET_GITHUB_TOKEN` (pointed at your own fork of `darkreader` or `marked` imported on SonarCloud).
+2. Run `pnpm vegapunk doctor` (`fullLiveModeReady: true`) and `pnpm vegapunk status --limit 20`.
+3. Build `vegapunk-target-runner:latest` against `.vegapunk/target-repo` (`./scripts/test-container.sh .vegapunk/target-repo`).
+4. Run a guarded 1-issue live shift:
+   ```bash
+   pnpm vegapunk shift --shift-id byok-01 --max-issues 1 --concurrency 1 --patrol-ticks 1 --no-auto-merge --llm-report
+   ```
+
+---
+
 ## Running Vegapunk & Working on Real Issues
 
 ### 1. Synthetic Showcase Shift (Zero API Keys Required)
@@ -254,31 +305,29 @@ Runs all 8 synthetic scenarios (`VP-101`..`VP-108`) through the real Omega workf
 ### 2. Inspect Live SonarCloud Backlog & Target Main Health
 
 ```bash
-pnpm vegapunk status --limit 5
+pnpm vegapunk status --limit 20
 ```
 
-Fetches open issues from `Sourjya-Saha_marked` and live CI + SonarQube gate health on `Sourjya-Saha/marked` (`master`).
+Fetches up to `200` open issues from `srinjoy356_darkreader`, applies `skipTestPaths` + blocked/Omega-memory rule filters + ledger ROI ranking, and checks live CI + SonarQube gate health on `srinjoy356/darkreader` (`main`).
 
 ### 3. Run a Single Real Issue (Safe `--no-auto-merge` First, Then Auto-Merge)
 
-```powershell
+```bash
 # Safe dry-merge run (creates branch/PR, runs Docker + SonarCloud + Lilith, labels PR "needs-human" instead of merging)
-pnpm vegapunk shift `
-  --shift-id live-test-01 `
-  --issue AaKIaQhuv2QS2ug_3gvo `
-  --max-issues 1 `
-  --concurrency 1 `
-  --patrol-ticks 1 `
-  --no-auto-merge `
+pnpm vegapunk shift \
+  --shift-id live-test-01 \
+  --max-issues 1 \
+  --concurrency 1 \
+  --patrol-ticks 1 \
+  --no-auto-merge \
   --llm-report
 
 # Full autonomous run (squash-merges if all gates pass, runs Atlas patrol, updates Sonar before/after delta)
-pnpm vegapunk shift `
-  --shift-id live-test-02 `
-  --issue AaKIaQhuv2QS2ug_3gvo `
-  --max-issues 1 `
-  --concurrency 1 `
-  --patrol-ticks 1 `
+pnpm vegapunk shift \
+  --shift-id live-test-02 \
+  --max-issues 1 \
+  --concurrency 1 \
+  --patrol-ticks 1 \
   --llm-report
 ```
 
@@ -302,7 +351,10 @@ pnpm vegapunk snapshot --out runs/my-shift/sonar-before.json
 pnpm vegapunk scrub --in runs/my-shift/ledger.jsonl --out runs/my-shift/ledger.scrubbed.jsonl
 
 # Regenerate Morning Report (HTML, Markdown, Discord)
-pnpm vegapunk report --shift-id my-shift --before runs/my-shift/sonar-before.json --after runs/my-shift/sonar-after.json --llm-report
+pnpm vegapunk report --shift-id my-shift --before runs/my-shift/sonar-before.json --after runs/my-shift/sonar-after.json --llm
+
+# Export scrubbed static multi-run bundle for Egghead City (apps/city/public/shifts/index.json)
+pnpm vegapunk replay-bundle --clean
 
 # Emergency stop via YorkGovernor kill-switch
 pnpm vegapunk kill-switch --shift-id my-shift --reason "Manual operator stop"
@@ -378,10 +430,13 @@ Inspection of [`runs/real-check-04/night-shift.log`](runs/real-check-04/night-sh
 - **Crash granularity is per-superstep:** Finished steps before a crash never re-execute; the single in-flight step at the moment of `SIGKILL` re-runs once on resume (idempotent steps check GitHub/git state first and log `step_retried_after_crash`).
 - **Verification is evidence, not proof:** Local `--network=none` tests and SonarQube gates yield auditable `GateResult` evidence. `VULNERABILITY` and `SECURITY_HOTSPOT` issues always route to `NEEDS_HUMAN`.
 - **Deterministic governance:** State transitions, `decide()`, `YorkGovernor` caps/kill-switch, and `Atlas` reverts are pure TypeScript code.
-- **Coverage exclusions (`vitest.config.ts` & `sonar-project.properties`):** Headless Node Vitest/v8 + SonarCloud exclude browser-only React/DOM/Web Audio/Canvas rendering files (`apps/city/src/main.ts`, `apps/city/src/main.tsx`, `apps/city/src/index.ts`, `apps/city/src/render/**`, `apps/city/src/ui/**/*.tsx`, `apps/city/src/ui/AgentMovement.ts`, `apps/city/src/ui/uiAssets.ts`, `apps/city/src/ui/city-types.ts`, `apps/city/src/state/types.ts`). All pure state logic (`apps/city/src/state/reducer.ts`), layout/pathfinding (`apps/city/src/ui/officeEngine.ts`), ledger normalization (`apps/city/src/ui/ledger.ts`), and all backend packages remain covered by Vitest unit tests.
+- **Coverage exclusions (`vitest.config.ts` & `sonar-project.properties`):** Following the screen/helper split out of `apps/city/src/main.tsx` (`1,930 -> 958` lines), React UI logic and screens (`apps/city/src/ui/cityViewHelpers.ts`, `apps/city/src/ui/CityScreens.tsx`), pure state logic (`apps/city/src/state/reducer.ts`), layout/pathfinding (`apps/city/src/ui/officeEngine.ts`), ledger normalization (`apps/city/src/ui/ledger.ts`), and all backend packages are unit/SSR-tested and measured in coverage. Exclusions are strictly limited to the thin browser-only PixiJS/Canvas2D/WebAudio/mount layer (`apps/city/src/main.tsx`, `apps/city/src/index.ts`, `apps/city/src/render/**`, `apps/city/src/ui/Agent.tsx`, `EggheadCity.tsx`, `NightModeEffectsLayer.tsx`, `PixelUiIcons.tsx`, `Scene.tsx`, `ShiftAudioPlayer.tsx`, `Sprites.tsx`, `AgentMovement.ts`, `uiAssets.ts`, and pure TS type declarations).
+- **Main branch stability:** Main branch changes are frozen on **Dec 22 evening** once CI + SonarCloud Quality Gate are green (`0` open issues).
 - **Windows vs Linux test parity:** Three unit tests asserting POSIX paths/shebangs/signals (`packages/core/src/core.test.ts:303`, `core.test.ts:423`, and `packages/core/src/kill-resume.test.ts:366`) are Linux/CI tests and fail on native Windows cmd/PowerShell; run them in WSL2 Ubuntu or GitHub Actions (`ubuntu-latest`).
 
-## AI Coding Tools Used
+## How Tirion Built Vegapunk & Honest AI Tool Attribution
 
-- **Tirion (`v0.5.0.983`)** + **NVIDIA NIM (`nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`)**: Primary autonomous fixing agent and Omega subagent model.
-- **Antigravity**: Architecture scaffolding, Egghead City UI, PixelLab sprite integration, test suites, and documentation.
+- **Tirion (`v0.5.0.983`) — Autonomous Fixer & Real PRs:**
+  - **In this repo (`srinjoy356/vegapunk`):** Tirion fixed the initial SonarQube findings cleanly in [`d4e4587`](https://github.com/srinjoy356/vegapunk/commit/d4e4587) (PR #1: `packages/testing/src/fakes.ts` `typescript:S5443` and `scripts/vegapunk.ts` `typescript:S1848` via SonarQube MCP) and extracted `apps/city/src/ui/cityViewHelpers.ts` in PR #19 (`fcfca9e`, headless CLI session `sess_4c8f941bd73d2a62`, after which we repaired one regex escape and added Vitest unit tests). Note: SonarQube Cloud Vortex reported `"Vortex is not enabled for organization 'srinjoy356'"` on the Free plan, so Tirion operated via headless CLI + SonarQube MCP rather than Vortex IDE checks.
+  - **On live target repos:** Tirion's headless CLI (`nvidia/nemotron-3.5-lightning-30b-a3b`) is Edison inside `TirionFixerAdapter`, producing [PR #3 (`day3-live-09`)](https://github.com/Sourjya-Saha/marked/pull/3) and PR #4 on `Sourjya-Saha/marked`, plus `runs/real-check-01`..`04`.
+- **Antigravity (AI Pair Programmer) & Team Engineering:** Used for monorepo architecture scaffolding, Omega workflow & safety adapter wiring, Egghead City UI / PixiJS + PixelLab sprite integration, Vitest/chaos suites, and documentation across `srinjoy356/vegapunk`.

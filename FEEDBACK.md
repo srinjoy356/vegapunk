@@ -26,3 +26,13 @@ Running log of friction, bugs, surprises, and wins while building Vegapunk for t
 - **SonarCloud & GitHub Integration**:
   - Real SonarCloud PR analysis returns `projectStatus.status: "NONE"` (not `404`/`PENDING`) until Automatic Analysis completes (~25-35s), and `/api/issues/search?pullRequest=<n>&resolved=true` returns `[]` for baseline `master` issues until the PR merges to `master` (`Sourjya-Saha/marked` PR #2/#3). Polling through `"NONE"` and treating `status === "OK"` + `0` new issues on scoped edits as PR-verified resolved both.
   - Closing an unmerged trial PR left `findPullRequest` returning `"closed"` PR #2; skipping `"closed"` PRs in `openPullRequest`, `vp_commit_push`, and `vp_open_pr` allows clean re-runs on the same issue.
+
+## 2026-12-20
+- **Omega (`@future-agi/omega-core` `1.4.2`)**:
+  - Runtime inspection showed `effectiveAgentTools`, `ToolRegistry({ toolErrors: "raise" })`, `FileOmegaNegativeLearningStore`, and `negativeLearningKey` exist and operate cleanly at runtime, whereas `inspectAgentContract` is type-only (`undefined` at runtime). Wrapping each satellite inside `VegapunkSatelliteRuntime` enforces per-agent tool boundaries dynamically instead of startup type checks alone.
+- **Tirion (`v0.5.0.983`)**:
+  - Real headless Tirion (`sess_4c8f941bd73d2a62`) extracted `apps/city/src/ui/cityViewHelpers.ts` across two `--resume` turns (`PR #19`); post-run review caught one regex-character-class escape mismatch repaired before merge.
+- **SonarQube & Vitest Coverage**:
+  - `vitest.config.ts` originally included `apps/*/src/**/*.ts`, omitting `.tsx` component tests from `coverage/lcov.info` until updated to `apps/*/src/**/*.{ts,tsx}`.
+  - Real `pnpm vegapunk status` testing against `srinjoy356/darkreader` (`186` open issues, `82` of Rule `typescript:S9383`) revealed that fetching only `limit * 3` raw Sonar issues caused blocked `S9383` rules to consume page 1; widening issue-source fetch to `Math.min(500, Math.max(limit * 10, 200))` surfaced all `79` clean non-regex non-S9383 `src/` issues.
+  - Testing `pnpm vegapunk shift --fake --step-delay-ms 1200` uncovered that `createShowcaseFakePorts()` mocked `clock.sleep` as an instant no-op and bound `this` inside `clock.now()`; binding `() => baseClock.now()` with real `setTimeout` restored interactive `kill -9` pull-the-plug timing.

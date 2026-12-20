@@ -383,7 +383,9 @@ export class VegapunkDaemon {
       const remainingCap = Math.max(0, this.options.policy.maxIssues - handledKeys.size);
       const openIssues =
         remainingCap > 0 && this.shouldContinue()
-          ? await this.options.ports.issueSource.listOpenIssues(remainingCap * 3)
+          ? await this.options.ports.issueSource.listOpenIssues(
+              Math.min(500, Math.max(remainingCap * 10, 200))
+            )
           : [];
 
       const blockedRules = new Set(this.options.policy.blockedRules ?? []);

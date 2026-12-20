@@ -31,6 +31,9 @@ demo/clips/
 .vscode/
 .idea/
 
+# Generated static multi-run bundle (rebuilt via `pnpm vegapunk replay-bundle`)
+apps/city/public/shifts/
+
 # Source art & local UI cloning / Satoru prototype workspace files (never commit)
 web/
 server/

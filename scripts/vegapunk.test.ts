@@ -14,6 +14,7 @@ import {
   runCli,
   runDoctorCommand,
   runRealShiftCommand,
+  runReplayBundleCommand,
   runScrubCommand,
   runSnapshotCommand,
   runStatusCommand,
@@ -71,6 +72,8 @@ describe("scripts/vegapunk CLI", () => {
         "shift",
         "--fake",
         "--clean",
+        "--step-delay-ms",
+        "1",
         "--shift-id",
         "cli-test",
         "--out",
@@ -651,5 +654,61 @@ describe("scripts/vegapunk CLI", () => {
     expect(doc.report.fullLiveModeReady).toBe(false);
     expect(JSON.stringify(doc.report)).not.toContain("nvapi-secret-xyz");
     expect(JSON.stringify(doc.report)).not.toContain("sonar-secret-xyz");
+  });
+
+  it("exports multi-run static replay bundles with scrubbed ledgers and metadata", () => {
+    const work = makeTempDir("vp-replay-bundle-");
+    const runsDir = join(work, "runs");
+    const runA = join(runsDir, "run-alpha");
+    const outDir = join(work, "public", "shifts");
+    mkdirSync(runA, { recursive: true });
+    writeFileSync(
+      join(runA, "ledger.jsonl"),
+      `${JSON.stringify({
+        v: 1,
+        id: "run-alpha:shift:shift_started:1",
+        seq: 1,
+        ts: "2026-12-20T01:00:00Z",
+        shiftId: "run-alpha",
+        agent: "atlas",
+        type: "shift_started",
+        message: "Token secret_replay_tok in path",
+      })}\n`,
+      "utf8"
+    );
+    writeFileSync(
+      join(runA, "sonar-before.json"),
+      JSON.stringify({ projectKey: "srinjoy356_darkreader", totalIssues: 186 }),
+      "utf8"
+    );
+    writeFileSync(
+      join(runA, "report.md"),
+      "# Report\n\n## Satellite Sign-Off\n- **Shaka**: Selected high-value src work.\n",
+      "utf8"
+    );
+
+    const res = runReplayBundleCommand(
+      ["--runs-dir", runsDir, "--out", outDir, "--clean"],
+      work,
+      { SONAR_TOKEN: "secret_replay_tok" }
+    );
+    expect(res.exitCode).toBe(0);
+    expect(res.shifts).toHaveLength(1);
+    expect(res.shifts[0]?.id).toBe("run-alpha");
+    expect(res.shifts[0]?.eventCount).toBe(1);
+    expect(res.shifts[0]?.hasReport).toBe(true);
+    expect(res.shifts[0]?.hasSonarEvidence).toBe(true);
+    const jsonl = readFileSync(join(outDir, "run-alpha.jsonl"), "utf8");
+    expect(jsonl).not.toContain("secret_replay_tok");
+    const meta = JSON.parse(readFileSync(join(outDir, "run-alpha.meta.json"), "utf8")) as {
+      sonarEvidence?: { before?: { totalIssues?: number } };
+      satelliteNotes?: Record<string, string>;
+    };
+    expect(meta.sonarEvidence?.before?.totalIssues).toBe(186);
+    expect(meta.satelliteNotes?.shaka).toContain("Selected high-value src work.");
+    const indexJson = JSON.parse(readFileSync(join(outDir, "index.json"), "utf8")) as {
+      shifts: Array<{ id: string }>;
+    };
+    expect(indexJson.shifts[0]?.id).toBe("run-alpha");
   });
 });
