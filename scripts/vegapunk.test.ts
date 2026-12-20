@@ -656,7 +656,7 @@ describe("scripts/vegapunk CLI", () => {
     expect(JSON.stringify(doc.report)).not.toContain("sonar-secret-xyz");
   });
 
-  it("exports multi-run static replay bundles with scrubbed ledgers and metadata", () => {
+  it("exports multi-run static replay bundles with scrubbed ledgers and metadata", async () => {
     const work = makeTempDir("vp-replay-bundle-");
     const runsDir = join(work, "runs");
     const runA = join(runsDir, "run-alpha");
@@ -710,5 +710,53 @@ describe("scripts/vegapunk CLI", () => {
       shifts: Array<{ id: string }>;
     };
     expect(indexJson.shifts[0]?.id).toBe("run-alpha");
+
+    // Second run with pre-scrubbed ledger, invalid/non-object JSON snapshots, :**, empty dir, and runCli dispatch
+    const runB = join(runsDir, "run-beta");
+    mkdirSync(runB, { recursive: true });
+    mkdirSync(join(runsDir, "empty-dir"), { recursive: true });
+    writeFileSync(
+      join(runB, "ledger.scrubbed.jsonl"),
+      `${JSON.stringify({
+        v: 1,
+        id: "run-beta:shift:shift_started:1",
+        seq: 1,
+        ts: "2026-12-20T02:00:00Z",
+        shiftId: "run-beta",
+        agent: "york",
+        type: "shift_started",
+        message: "Clean pre-scrubbed run",
+      })}\n`,
+      "utf8"
+    );
+    writeFileSync(join(runB, "sonar-before.json"), "[]", "utf8");
+    writeFileSync(join(runB, "sonar-after.json"), "{not-json", "utf8");
+    writeFileSync(
+      join(runB, "report.md"),
+      "# Report\n\n## Satellite Sign-Off\n- **York:** Budget protected.\n",
+      "utf8"
+    );
+    writeFileSync(join(outDir, "stale.tmp"), "remove-me", "utf8");
+
+    const cliExit = await runCli(
+      ["replay-bundle", "--runs-dir", runsDir, "--out", outDir, "--clean"],
+      work
+    );
+    expect(cliExit).toBe(0);
+    expect(existsSync(join(outDir, "stale.tmp"))).toBe(false);
+    const metaB = JSON.parse(readFileSync(join(outDir, "run-beta.meta.json"), "utf8")) as {
+      sonarEvidence?: unknown;
+      satelliteNotes?: Record<string, string>;
+    };
+    expect(metaB.sonarEvidence).toBeNull();
+    expect(metaB.satelliteNotes?.york).toContain("Budget protected.");
+
+    // Missing runs directory produces an empty index cleanly
+    const missingRes = runReplayBundleCommand(
+      ["--runs-dir", join(work, "missing-runs"), "--out", join(work, "empty-out")],
+      work
+    );
+    expect(missingRes.exitCode).toBe(0);
+    expect(missingRes.shifts).toEqual([]);
   });
 });
