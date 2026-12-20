@@ -11,10 +11,13 @@ import {
   countLogsByAgent,
   filterAndReverseLogs,
   formatBuildingLabel,
+  formatProviderBadge,
   formatShortTime,
   issueAccentColor,
   ledgerTypeStyle,
+  nextProviderKind,
   parseJsonlEvents,
+  parseProviderState,
   parseStaticReplayManifest,
   sanitizeShiftId,
   toUiEvent,
@@ -122,5 +125,37 @@ describe("city: cityViewHelpers", () => {
     expect(countLogsByAgent(logs)).toEqual({ all: 3, shaka: 2, edison: 1 });
     expect(filterAndReverseLogs(logs, "all").map((l) => l.seq)).toEqual([3, 2, 1]);
     expect(filterAndReverseLogs(logs, "shaka").map((l) => l.seq)).toEqual([3, 1]);
+  });
+
+  it("parses, formats, and toggles Tirion provider states", () => {
+    expect(parseProviderState(null)).toBeNull();
+    expect(parseProviderState({ provider: "other", profile: "x", model: "y" })).toBeNull();
+
+    const ollama = parseProviderState({
+      provider: "ollama",
+      profile: "ollama",
+      model: "qwen3.5:9b",
+      ollamaHost: "http://localhost:11434",
+    });
+    expect(ollama).not.toBeNull();
+    expect(nextProviderKind(ollama!.provider)).toBe("nvidia");
+    expect(formatProviderBadge(ollama!)).toEqual({
+      label: "OLLAMA",
+      sublabel: "qwen3.5:9b",
+      accent: "#34d399",
+    });
+
+    const nvidia = parseProviderState({
+      provider: "nvidia",
+      profile: "openai_compatible",
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+    });
+    expect(nvidia).not.toBeNull();
+    expect(nextProviderKind(nvidia!.provider)).toBe("ollama");
+    expect(formatProviderBadge(nvidia!)).toEqual({
+      label: "NVIDIA",
+      sublabel: "nemotron-3.5-lightning-30b-a3b",
+      accent: "#38bdf8",
+    });
   });
 });

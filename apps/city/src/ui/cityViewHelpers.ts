@@ -248,3 +248,51 @@ export function buildReportSatelliteCards(
     };
   });
 }
+
+export type TirionProviderKind = "ollama" | "nvidia";
+
+export interface TirionProviderState {
+  provider: TirionProviderKind;
+  profile: string;
+  model: string;
+  ollamaHost: string;
+}
+
+export function nextProviderKind(current: TirionProviderKind): TirionProviderKind {
+  return current === "ollama" ? "nvidia" : "ollama";
+}
+
+export function parseProviderState(raw: unknown): TirionProviderState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Record<string, unknown>;
+  if (rec.provider !== "ollama" && rec.provider !== "nvidia") return null;
+  if (typeof rec.profile !== "string" || typeof rec.model !== "string") return null;
+  return {
+    provider: rec.provider,
+    profile: rec.profile,
+    model: rec.model,
+    ollamaHost: typeof rec.ollamaHost === "string" ? rec.ollamaHost : "http://localhost:11434",
+  };
+}
+
+export function formatProviderBadge(state: TirionProviderState): {
+  label: string;
+  sublabel: string;
+  accent: string;
+} {
+  if (state.provider === "ollama") {
+    return {
+      label: "OLLAMA",
+      sublabel: state.model || "qwen3.5:9b",
+      accent: "#34d399",
+    };
+  }
+  const shortModel = state.model.includes("/")
+    ? (state.model.split("/").pop() ?? state.model)
+    : state.model;
+  return {
+    label: "NVIDIA",
+    sublabel: shortModel || "nemotron-3.5",
+    accent: "#38bdf8",
+  };
+}

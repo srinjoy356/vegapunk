@@ -18,10 +18,14 @@ import {
   buildApiUrl,
   buildStaticShiftLedgerUrl,
   buildStaticShiftMetaUrl,
+  formatProviderBadge,
+  nextProviderKind,
   parseJsonlEvents,
+  parseProviderState,
   parseStaticReplayManifest,
   toUiEvent,
   type ShiftListItem,
+  type TirionProviderState,
 } from "./ui/cityViewHelpers.js";
 import { deriveCitySnapshot } from "./ui/officeEngine.js";
 import { UI_PNG } from "./ui/uiAssets.js";
@@ -92,6 +96,8 @@ function App() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [sonarEvidence, setSonarEvidence] = useState<SonarBeforeAfterEvidence | null>(null);
   const [satelliteNotes, setSatelliteNotes] = useState<Partial<Record<AgentId, string>> | null>(null);
+  const [providerState, setProviderState] = useState<TirionProviderState | null>(null);
+  const [providerBusy, setProviderBusy] = useState(false);
   const followingTailRef = useRef(true);
   const selectedShiftIdRef = useRef(selectedShiftId);
   const streamModeRef = useRef(streamMode);
@@ -115,6 +121,48 @@ function App() {
     const id = window.setInterval(() => setNowMs(Date.now()), 2000);
     return () => window.clearInterval(id);
   }, [streamMode]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("./api/provider", { cache: "no-store" });
+        const ct = res.headers.get("content-type") ?? "";
+        if (!res.ok || !ct.includes("application/json")) return;
+        const parsed = parseProviderState(await res.json());
+        if (!cancelled && parsed) {
+          setProviderState(parsed);
+        }
+      } catch {
+        // Static replay mode has no /api/provider endpoint
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleToggleProvider = async () => {
+    if (!providerState || providerBusy) return;
+    setProviderBusy(true);
+    try {
+      const target = nextProviderKind(providerState.provider);
+      const res = await fetch("./api/provider", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: target }),
+      });
+      if (!res.ok) return;
+      const parsed = parseProviderState(await res.json());
+      if (parsed) {
+        setProviderState(parsed);
+      }
+    } catch {
+      // Ignore transient local dev error
+    } finally {
+      setProviderBusy(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -570,6 +618,27 @@ function App() {
         </div>
 
         <div className="vp-header-right" style={{ fontSize: 12 }}>
+          {providerState && (() => {
+            const badge = formatProviderBadge(providerState);
+            return (
+              <button
+                type="button"
+                data-testid="provider-toggle-btn"
+                disabled={providerBusy}
+                onClick={() => {
+                  void handleToggleProvider();
+                }}
+                title={`Click to switch Edison / Tirion to ${nextProviderKind(providerState.provider).toUpperCase()} for upcoming shifts`}
+                className="vp-hud-stat vp-hud-stat--png vp-provider-trigger"
+                style={{ "--px-border": badge.accent, "--px-val": badge.accent } as CSSProperties}
+              >
+                <span className="vp-provider-dot" style={{ background: badge.accent }} />
+                <span className="vp-provider-label">{badge.label}</span>
+                <span className="vp-hud-stat-val">{badge.sublabel}</span>
+                <span className="vp-provider-swap">⇄</span>
+              </button>
+            );
+          })()}
           <span
             className="vp-hud-stat vp-hud-stat--png"
             style={{ "--px-border": "#34d399", "--px-val": "#6ee7b7" } as CSSProperties}
