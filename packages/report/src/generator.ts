@@ -315,7 +315,7 @@ function extractIssueMetadataFromEvent(
   acc: IssueAccumulator
 ): void {
   const lastColon = ev.id.lastIndexOf(":");
-  const parsedAttempt = lastColon !== -1 ? Number.parseInt(ev.id.slice(lastColon + 1), 10) : NaN;
+  const parsedAttempt = lastColon !== -1 ? Number.parseInt(ev.id.slice(lastColon + 1), 10) : Number.NaN;
   const eventAttempt = typeof ev.data?.attempt === "number" ? ev.data.attempt : parsedAttempt;
   if (Number.isInteger(eventAttempt) && eventAttempt > acc.maxAttempt) {
     acc.maxAttempt = eventAttempt;
