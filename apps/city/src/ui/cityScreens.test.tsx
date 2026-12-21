@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { generateMorningReport } from "@vegapunk/report";
 import { foldLedger } from "../state/reducer.js";
-import { parseJsonlEvents } from "./cityViewHelpers.js";
+import { buildReportSatelliteCards, parseJsonlEvents } from "./cityViewHelpers.js";
 import {
   AgentHeadThumb,
   GatesMetricsScreen,
@@ -11,6 +12,11 @@ import {
   LedgerScreen,
   ReportScreen,
 } from "./CityScreens.js";
+import {
+  buildMorningNewspaperHtml,
+  buildMorningNewspaperViewModel,
+  loadEmbeddedNewspaperAssets,
+} from "./morningNewspaperModel.js";
 
 function loadFixtureEvents() {
   const raw = readFileSync(resolve(process.cwd(), "fixtures/dev-ledger.jsonl"), "utf8");
@@ -106,8 +112,10 @@ describe("city: extracted screen views", () => {
       />
     );
     expect(interactiveReportHtml).toContain("approve-pr-btn-VP-104");
-    expect(interactiveReportHtml).toContain("btn_human_approve_pr.png");
+    expect(interactiveReportHtml).toContain("./newspaper/stamp-approval.png");
     expect(interactiveReportHtml).toContain("HUMAN APPROVE PR");
+    expect(interactiveReportHtml).toContain("./newspaper/masthead.png");
+    expect(interactiveReportHtml).toContain("Published by Vegapunk");
 
     const confirmAndErrorHtml = renderToStaticMarkup(
       <ReportScreen
@@ -122,8 +130,7 @@ describe("city: extracted screen views", () => {
       />
     );
     expect(confirmAndErrorHtml).toContain("confirm-approve-pr-btn-VP-104");
-    expect(confirmAndErrorHtml).toContain("btn_confirm_merge.png");
-    expect(confirmAndErrorHtml).toContain("btn_cancel.png");
+    expect(confirmAndErrorHtml).toContain("CANCEL");
     expect(confirmAndErrorHtml).toContain("MERGING...");
     expect(confirmAndErrorHtml).toContain("GitHub merge conflict");
 
@@ -202,8 +209,98 @@ describe("city: extracted screen views", () => {
     expect(enrichedReportHtml).toContain("typescript:S9999");
     expect(enrichedReportHtml).toContain("src/ui/bad.ts");
     expect(enrichedReportHtml).toContain("Failed gates: sonar_pr_gate");
-    expect(enrichedReportHtml).toContain("approved: human");
-    expect(enrichedReportHtml).toContain("approved: auto");
+    expect(enrichedReportHtml).toContain("approved:human");
+    expect(enrichedReportHtml).toContain("approved:auto");
+  });
+
+  it("renders Pythagoras book-opening delivery phases and adjusts standalone HTML to shift data", async () => {
+    const events = loadFixtureEvents();
+
+    const walkHtml = renderToStaticMarkup(
+      <ReportScreen
+        events={events}
+        sonarEvidence={null}
+        satelliteNotes={null}
+        initialDeliveryPhase="walking"
+      />
+    );
+    expect(walkHtml).toContain("./assets/characters/pythagoras/anims/move_east.png");
+    expect(walkHtml).toContain("Pythagoras is approaching with the morning edition...");
+    expect(walkHtml).toContain("Skip Animation");
+
+    const openHtml = renderToStaticMarkup(
+      <ReportScreen
+        events={events}
+        sonarEvidence={null}
+        satelliteNotes={null}
+        initialDeliveryPhase="opening"
+      />
+    );
+    expect(openHtml).toContain("./assets/characters/pythagoras/anims/read.png");
+    expect(openHtml).toContain("Pythagoras opens the dispatch book...");
+    expect(openHtml).toContain("vp-delivery-book-glow");
+
+    const deliverHtml = renderToStaticMarkup(
+      <ReportScreen
+        events={events}
+        sonarEvidence={null}
+        satelliteNotes={null}
+        initialDeliveryPhase="delivering"
+      />
+    );
+    expect(deliverHtml).toContain("./assets/characters/pythagoras/anims/celebrate.png");
+    expect(deliverHtml).toContain("Delivering Morning Newspaper...");
+    expect(deliverHtml).toContain("EXTRA! MORNING EDITION");
+
+    const embedded = await loadEmbeddedNewspaperAssets(async (input) => {
+      const url = typeof input === "string" ? input : "";
+      if (url.endsWith("office.jpg")) {
+        return new Response(null, { status: 404 });
+      }
+      return new Response(Uint8Array.from([1, 2, 3, 4]), { status: 200 });
+    });
+    expect(embedded["paper.jpg"]).toMatch(/^data:image\/jpeg;base64,/);
+    expect(embedded["masthead.png"]).toMatch(/^data:image\/png;base64,/);
+    expect(embedded["office.jpg"]).toBeUndefined();
+
+    const report = generateMorningReport(events);
+    const satellites = buildReportSatelliteCards(events, null);
+    const vm = buildMorningNewspaperViewModel({
+      report,
+      satellites,
+      sonarEvidence: {
+        before: {
+          projectKey: "srinjoy356_darkreader",
+          capturedAt: "2026-12-21T00:00:00Z",
+          debtMinutes: 595,
+          bugs: 88,
+          vulnerabilities: 1,
+          codeSmells: 77,
+          securityHotspots: 0,
+          totalIssues: 166,
+        },
+        after: {
+          projectKey: "srinjoy356_darkreader",
+          capturedAt: "2026-12-21T06:00:00Z",
+          debtMinutes: 585,
+          bugs: 87,
+          vulnerabilities: 1,
+          codeSmells: 76,
+          securityHotspots: 0,
+          totalIssues: 164,
+        },
+      },
+      events,
+    });
+    const standaloneHtml = buildMorningNewspaperHtml(
+      vm,
+      (file) => embedded[file] ?? `./newspaper/${file}`
+    );
+    expect(standaloneHtml).toContain("<!doctype html>");
+    expect(standaloneHtml).toContain("SRINJOY356_DARKREADER");
+    expect(standaloneHtml).toContain("166 → 164");
+    expect(standaloneHtml).toContain("data:image/jpeg;base64,");
+    expect(standaloneHtml).toContain("./newspaper/office.jpg");
   });
 
   it("renders empty-state views cleanly without crashing", () => {
@@ -221,7 +318,7 @@ describe("city: extracted screen views", () => {
       renderToStaticMarkup(
         <ReportScreen events={[]} sonarEvidence={null} satelliteNotes={null} />
       )
-    ).toContain("No crashes, rejections, rollbacks, or budget stops");
+    ).toContain("No rejections, rollbacks, or crashes recorded this shift.");
     expect(renderToStaticMarkup(<AgentHeadThumb agentId="system" />)).toContain("./assets/icon.png");
     expect(renderToStaticMarkup(<AgentHeadThumb agentId="custom-agent" />)).toContain("#00d9ff");
   });
