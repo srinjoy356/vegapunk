@@ -75,6 +75,30 @@ export function parseStaticReplayManifest(raw: unknown): ShiftListItem[] {
   return out;
 }
 
+/** Resolves the City UI stream mode when switching shifts in server-backed vs static replay builds. */
+export function resolveShiftSelectStreamMode(
+  source: "runs" | "fixtures",
+  hasServerApi: boolean
+): "live" | "replay" | "file" {
+  if (!hasServerApi) {
+    return "file";
+  }
+  return source === "runs" ? "live" : "replay";
+}
+
+/** Computes viewport-clamped fixed coordinates for a floating header dropdown menu. */
+export function computeFloatingMenuPosition(
+  anchor: { left: number; bottom: number },
+  menuWidth: number,
+  viewportWidth: number,
+  gapPx = 6
+): { top: number; left: number } {
+  const maxLeft = Math.max(8, viewportWidth - menuWidth - 8);
+  const left = Math.min(Math.max(8, Math.round(anchor.left)), maxLeft);
+  const top = Math.max(8, Math.round(anchor.bottom + gapPx));
+  return { top, left };
+}
+
 export function parseJsonlEvents(raw: string): ContractLedgerEvent[] {
   const events: ContractLedgerEvent[] = [];
   for (const line of raw.split(/\r?\n/)) {

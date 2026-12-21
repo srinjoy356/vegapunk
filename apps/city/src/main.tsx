@@ -23,6 +23,8 @@ import {
   parseJsonlEvents,
   parseProviderState,
   parseStaticReplayManifest,
+  resolveShiftSelectStreamMode,
+  computeFloatingMenuPosition,
   toUiEvent,
   type ShiftListItem,
   type TirionProviderState,
@@ -85,12 +87,26 @@ function App() {
   const [dockOpen, setDockOpen] = useState(true);
 
   const [shifts, setShifts] = useState<ShiftListItem[]>([]);
+  const [hasServerApi, setHasServerApi] = useState(false);
   const [selectedShiftId, setSelectedShiftId] = useState<string>("");
   const [shiftMenuOpen, setShiftMenuOpen] = useState(false);
+  const [shiftMenuPos, setShiftMenuPos] = useState<{ top: number; left: number } | null>(null);
   const shiftDropdownRef = useRef<HTMLDivElement | null>(null);
   const [streamMode, setStreamMode] = useState<"live" | "replay" | "file">("file");
 
   useDismissibleMenu(shiftMenuOpen, () => setShiftMenuOpen(false), shiftDropdownRef);
+
+  useEffect(() => {
+    if (!shiftMenuOpen) return;
+    const syncMenuPos = () => {
+      const rect = shiftDropdownRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setShiftMenuPos(computeFloatingMenuPosition(rect, 276, window.innerWidth));
+    };
+    syncMenuPos();
+    window.addEventListener("resize", syncMenuPos);
+    return () => window.removeEventListener("resize", syncMenuPos);
+  }, [shiftMenuOpen]);
   const [sseConnected, setSseConnected] = useState(false);
   const [heartbeat, setHeartbeat] = useState<HeartbeatSnapshot | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -279,6 +295,7 @@ function App() {
     void (async () => {
       const hasApi = await refreshShifts();
       if (cancelled) return;
+      setHasServerApi(hasApi);
       if (hasApi) {
         pollTimer = window.setInterval(() => {
           void refreshShifts();
@@ -576,6 +593,17 @@ function App() {
                   aria-label="Select shift ledger"
                   data-testid="shift-selector-menu"
                   className="vp-agent-menu is-left vp-anim-pop"
+                  style={
+                    shiftMenuPos
+                      ? {
+                          position: "fixed",
+                          top: shiftMenuPos.top,
+                          left: shiftMenuPos.left,
+                          right: "auto",
+                          zIndex: 250,
+                        }
+                      : undefined
+                  }
                 >
                   {shifts.map((s) => {
                     const selected = s.id === selectedShiftId;
@@ -590,7 +618,7 @@ function App() {
                         onClick={() => {
                           setPlaying(false);
                           setSelectedShiftId(s.id);
-                          setStreamMode(isRun ? "live" : "replay");
+                          setStreamMode(resolveShiftSelectStreamMode(s.source, hasServerApi));
                           setShiftMenuOpen(false);
                         }}
                         className={`vp-agent-option ${selected ? "is-selected" : ""}`}
