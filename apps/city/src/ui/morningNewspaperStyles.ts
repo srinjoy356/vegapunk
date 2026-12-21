@@ -96,6 +96,7 @@ export const MORNING_NEWSPAPER_CSS = `@import url('https://fonts.googleapis.com/
 .mnp .err-note{color:#7f1d1d;font-size:11px;font-weight:700;margin-top:4px}`;
 
 export const DELIVERY_STAGE_CSS = `
+@import url('https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=Chakra+Petch:wght@600;700&display=swap');
 @keyframes vpCourierFloat {
   0%, 100% { transform: translate(-50%, 0px); }
   50% { transform: translate(-50%, -4px); }
@@ -131,6 +132,13 @@ export const DELIVERY_STAGE_CSS = `
   letter-spacing: 0.06em;
   color: #cbd5e1;
 }
+.vp-delivery-badge-img {
+  display: block;
+  width: auto;
+  height: 46px;
+  image-rendering: auto;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.7));
+}
 .vp-delivery-png-btn {
   display: inline-flex;
   align-items: center;
@@ -154,15 +162,17 @@ export const DELIVERY_STAGE_CSS = `
 }
 .vp-delivery-stage {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 18px 14px;
+  gap: 14px;
+  padding: 18px 14px 16px;
   background: #050811;
 }
 .vp-delivery-scene {
   position: relative;
   width: min(100%, 1120px);
-  aspect-ratio: 1493 / 640;
+  aspect-ratio: 1493 / 519;
   overflow: hidden;
   user-select: none;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
@@ -176,10 +186,10 @@ export const DELIVERY_STAGE_CSS = `
 }
 .vp-delivery-scene-top {
   position: absolute;
-  top: 2.5%;
+  top: 2.8%;
   left: 30.2%;
   right: 1.6%;
-  height: 13.8%;
+  height: 15.5%;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -209,8 +219,8 @@ export const DELIVERY_STAGE_CSS = `
 }
 .vp-delivery-courier {
   position: absolute;
-  bottom: 24.8%;
-  height: 44%;
+  bottom: 10.5%;
+  height: 55%;
   aspect-ratio: 1 / 1;
   transform: translateX(-50%);
   transition: left 680ms cubic-bezier(0.22, 0.61, 0.36, 1);
@@ -233,32 +243,26 @@ export const DELIVERY_STAGE_CSS = `
   pointer-events: none;
 }
 .vp-delivery-scene-bottom {
-  position: absolute;
-  left: 4%;
-  right: 4%;
-  bottom: 4.5%;
-  height: 15%;
+  width: min(100%, 1120px);
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  padding: 4px 12px;
   pointer-events: none;
 }
 .vp-delivery-status {
-  font-size: clamp(10px, 1.1vw, 13px);
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  color: #fde68a;
+  font-family: 'Silkscreen', 'Chakra Petch', 'Oswald', ui-monospace, monospace;
+  font-size: clamp(13px, 1.35vw, 18px);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.35;
+  color: #fef08a;
   text-transform: uppercase;
   text-align: center;
-  text-shadow: 0 2px 4px #020617;
-}
-.vp-delivery-sub {
-  font-size: clamp(9px, 0.88vw, 11px);
-  color: #94a3b8;
-  text-align: center;
-  text-shadow: 0 1px 3px #020617;
+  text-shadow:
+    0 2px 0 #020617,
+    2px 2px 0 #020617,
+    0 0 14px rgba(250, 204, 21, 0.35);
 }
 .vp-newspaper-reveal {
   animation: vpNewspaperUnfurl 580ms cubic-bezier(0.16, 1, 0.3, 1) both;

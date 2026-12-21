@@ -53,6 +53,7 @@ export const UI_PNG = {
   btnCancel: `${BASE}/btn_cancel.png`,
   btnReplayAnimation: `${BASE}/btn_replay_animation.png`,
   btnSkipAnimation: `${BASE}/btn_skip_animation.png`,
+  badgeDeliveredByPythagoras: `${BASE}/badge_delivered_by_pythagoras.png`,
   btnCloseX: `${BASE}/btn_close_x.png`,
   btnAllAgents: `${BASE}/btn_all_agents.png`,
   btnAllShifts: `${BASE}/btn_all_shifts.png`,

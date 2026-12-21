@@ -149,22 +149,21 @@ export function PythagorasDeliveryStage({
             {phase === "delivering" && (
               <div className="vp-delivery-paper-bundle">EXTRA! MORNING EDITION</div>
             )}
-
-            <div className="vp-delivery-scene-bottom">
-              <div className="vp-delivery-status">{statusText}</div>
-              <div className="vp-delivery-sub">
-                {phase === "opening"
-                  ? "Performing ledger verification book-opening sequence"
-                  : "Vegapunk Autonomous Shift Dispatch"}
-              </div>
-            </div>
+          </div>
+          <div className="vp-delivery-scene-bottom">
+            <div className="vp-delivery-status">{statusText}</div>
           </div>
         </div>
       ) : (
         <>
           <div className="vp-delivery-topbar">
             <div className="vp-delivery-topbar-left">
-              <span>DELIVERED BY PYTHAGORAS</span>
+              <img
+                src={UI_PNG.badgeDeliveredByPythagoras}
+                alt="DELIVERED BY PYTHAGORAS"
+                className="vp-delivery-badge-img"
+              />
+              <span className="sr-only">DELIVERED BY PYTHAGORAS</span>
               <div className="vp-delivery-shift-pill" data-testid="delivery-shift-id">
                 <img src={UI_PNG.badgeShift} alt="SHIFT" />
                 <span>{shiftId}</span>
