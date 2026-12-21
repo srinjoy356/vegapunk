@@ -221,8 +221,8 @@ export function createFileSlackReceiptStore(receiptPath: string): SlackReceiptSt
 }
 
 /**
- * Safely publishes a generated Morning Report to Slack without exposing secrets
- * or throwing into the core shift lifecycle if Slack fails.
+ * Safely publishes the generated Morning Report to Slack
+ * without exposing secrets or throwing into the core shift lifecycle if Slack fails.
  */
 export async function notifySlackForShift(params: {
   report: MorningReportOutput;
@@ -404,6 +404,35 @@ export function applyShiftProviderOverrides(
   return out;
 }
 
+/** Resolves the automatic Tirion fallback provider target (defaults to local Ollama when running NVIDIA). */
+export function resolveShiftFallbackTarget(
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>>
+): { providerProfile: string; model: string } | undefined {
+  if (args.includes("--no-fallback")) {
+    return undefined;
+  }
+  const rawFallback = env.TIRION_FALLBACK_PROVIDER?.trim().toLowerCase();
+  if (rawFallback === "none" || rawFallback === "off" || rawFallback === "false") {
+    return undefined;
+  }
+  const activeProfile = env.TIRION_PROVIDER_PROFILE?.trim() || DEFAULT_NVIDIA_PROFILE;
+  const activeIsOllama = activeProfile === "ollama";
+  if (!activeIsOllama && (!rawFallback || rawFallback === "ollama")) {
+    return {
+      providerProfile: "ollama",
+      model: env.TIRION_FALLBACK_MODEL?.trim() || DEFAULT_OLLAMA_MODEL,
+    };
+  }
+  if (activeIsOllama && rawFallback === "nvidia") {
+    return {
+      providerProfile: DEFAULT_NVIDIA_PROFILE,
+      model: env.TIRION_FALLBACK_MODEL?.trim() || DEFAULT_NVIDIA_MODEL,
+    };
+  }
+  return undefined;
+}
+
 /** Switches or inspects the active Tirion model provider (`ollama` vs `nvidia`) in `.env`. */
 export function runProviderCommand(
   args: readonly string[],
@@ -429,6 +458,7 @@ export function runProviderCommand(
     diskEnv.TIRION_MODEL ??
     (currentProvider === "ollama" ? DEFAULT_OLLAMA_MODEL : DEFAULT_NVIDIA_MODEL);
   const currentHost = diskEnv.OLLAMA_HOST ?? DEFAULT_OLLAMA_HOST;
+  const fallbackTarget = resolveShiftFallbackTarget([], diskEnv);
 
   if (!sub || sub === "status") {
     const status = {
@@ -437,6 +467,12 @@ export function runProviderCommand(
       profile: currentProfile,
       model: currentModel,
       ollamaHost: currentHost,
+      ...(fallbackTarget
+        ? {
+            fallbackProvider: fallbackTarget.providerProfile === "ollama" ? "ollama" : "nvidia",
+            fallbackModel: fallbackTarget.model,
+          }
+        : {}),
       nvidiaApiKeyConfigured: Boolean(diskEnv.NVIDIA_API_KEY?.trim()),
       ollamaApiKeyConfigured: Boolean(diskEnv.OLLAMA_API_KEY?.trim()),
     };
@@ -703,9 +739,14 @@ export async function runRealShiftCommand(
   const maxIssuesArg = getArg(args, "--max-issues");
   const concurrencyArg = getArg(args, "--concurrency");
   const patrolTicksArg = getArg(args, "--patrol-ticks");
+  const shiftHoursArg = getArg(args, "--shift-hours");
   const issueKeyFilter = getArg(args, "--issue")?.trim();
+  const parsedShiftHours = shiftHoursArg ? Number.parseFloat(shiftHoursArg) : Number.NaN;
   const policy = {
     ...basePolicy,
+    ...(Number.isFinite(parsedShiftHours) && parsedShiftHours > 0
+      ? { shiftHours: parsedShiftHours }
+      : {}),
     ...(maxIssuesArg ? { maxIssues: Math.max(1, Number.parseInt(maxIssuesArg, 10) || 1) } : {}),
     ...(concurrencyArg
       ? { concurrency: Math.max(1, Number.parseInt(concurrencyArg, 10) || 1) }
@@ -764,12 +805,14 @@ export async function runRealShiftCommand(
   const ports: PortBundle = overrides.ports
     ? overrides.ports
     : (() => {
+        const fallbackTarget = resolveShiftFallbackTarget(args, env);
         tirionAdapter = new TirionFixerAdapter({
           stateDir,
           command: resolveTirionCommand(env),
           timeoutMs: policy.budget.tirionTimeoutMs,
           model: env.TIRION_MODEL,
           providerProfile: env.TIRION_PROVIDER_PROFILE,
+          ...(fallbackTarget ? { fallback: fallbackTarget } : {}),
           modelEnv: {
             ...(env.NVIDIA_API_KEY ? { NVIDIA_API_KEY: env.NVIDIA_API_KEY } : {}),
             ...(env.OLLAMA_API_KEY ? { OLLAMA_API_KEY: env.OLLAMA_API_KEY } : {}),

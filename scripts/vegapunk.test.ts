@@ -1079,4 +1079,45 @@ describe("scripts/vegapunk CLI", () => {
     expect(resolveProviderPreset("ollama").model).toBe("qwen3.5:9b");
     expect(upsertEnvKeys("A=1\n", { B: "2" })).toBe("A=1\nB=2\n");
   });
+
+  it("resolves automatic Ollama fallback when running NVIDIA by default and honors opt-out flags", async () => {
+    const mod = await import("./vegapunk.js");
+    expect(
+      mod.resolveShiftFallbackTarget([], {
+        TIRION_PROVIDER_PROFILE: "openai_compatible",
+      })
+    ).toEqual({
+      providerProfile: "ollama",
+      model: "qwen3.5:9b",
+    });
+
+    expect(
+      mod.resolveShiftFallbackTarget(["--no-fallback"], {
+        TIRION_PROVIDER_PROFILE: "openai_compatible",
+      })
+    ).toBeUndefined();
+
+    expect(
+      mod.resolveShiftFallbackTarget([], {
+        TIRION_PROVIDER_PROFILE: "openai_compatible",
+        TIRION_FALLBACK_PROVIDER: "none",
+      })
+    ).toBeUndefined();
+
+    expect(
+      mod.resolveShiftFallbackTarget([], {
+        TIRION_PROVIDER_PROFILE: "ollama",
+      })
+    ).toBeUndefined();
+
+    expect(
+      mod.resolveShiftFallbackTarget([], {
+        TIRION_PROVIDER_PROFILE: "ollama",
+        TIRION_FALLBACK_PROVIDER: "nvidia",
+      })
+    ).toEqual({
+      providerProfile: "openai_compatible",
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+    });
+  });
 });

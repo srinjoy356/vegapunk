@@ -465,6 +465,102 @@ process.stdout.write(JSON.stringify({
       else process.env.SONAR_TOKEN = prevSonar;
     }
   });
+
+  it("automatically switches from NVIDIA to Ollama when primary Tirion fails and sticks for subsequent calls", async () => {
+    const dir = makeTempDir("vp-edison-fb-");
+    const wt = makeTempDir("vp-edison-fb-wt-");
+    const fallbackEvents: Array<{
+      issueKey: string;
+      fromProvider?: string;
+      toProvider?: string;
+      toModel?: string;
+    }> = [];
+    const fallbackJs = join(dir, "mock-tirion-fallback.mjs");
+    writeFileSync(
+      fallbackJs,
+      `
+const profile = process.env.TIRION_BUILD_PROVIDER_PROFILE || "";
+if (profile !== "ollama") {
+  process.stderr.write("429 NVIDIA NIM rate limit exceeded");
+  process.exit(1);
+}
+process.stdout.write(JSON.stringify({
+  schema_version: 1,
+  session_id: "sess_ollama_fb",
+  outcome: { status: "completed" },
+  final_text: "fixed via ollama profile=" + profile,
+  usage: { turn: { input_tokens: 120, output_tokens: 20, estimated_usd_micros: 0 } }
+}));
+`,
+      "utf8"
+    );
+
+    const fallbackAdapter = new TirionFixerAdapter({
+      stateDir: dir,
+      command: process.execPath,
+      baseArgs: [fallbackJs],
+      providerProfile: "openai_compatible",
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+      modelEnv: {
+        NVIDIA_API_KEY: "nvapi-test",
+        OLLAMA_HOST: "http://localhost:11434",
+        TIRION_BUILD_PROVIDER_PROFILE: "ollama",
+      },
+      fallback: {
+        providerProfile: "ollama",
+        model: "qwen3.5:9b",
+      },
+      onFallback: (ev) => fallbackEvents.push(ev),
+      timeoutMs: 30_000,
+    });
+
+    try {
+      const fbRes1 = await fallbackAdapter.fix({
+        issue: {
+          key: "VP-45",
+          rule: "ts:S1481",
+          type: "CODE_SMELL",
+          severity: "MINOR",
+          file: "src/x.ts",
+          message: "unused",
+          effortMinutes: 5,
+        },
+        worktree: wt,
+        attempt: 1,
+      });
+      expect(fbRes1.ok).toBe(true);
+      expect(fbRes1.usedFallback).toBe(true);
+      expect(fbRes1.providerProfile).toBe("ollama");
+      expect(fbRes1.model).toBe("qwen3.5:9b");
+      expect(fbRes1.summary).toContain(
+        "[fallback openai_compatible/nvidia/nemotron-3.5-lightning-30b-a3b -> ollama/qwen3.5:9b"
+      );
+      expect(fbRes1.summary).toContain("fixed via ollama profile=ollama");
+      expect(fallbackEvents).toHaveLength(1);
+      expect(fallbackEvents[0]?.toModel).toBe("qwen3.5:9b");
+      expect(fallbackAdapter.getActiveProvider().switchedToFallback).toBe(true);
+
+      const fbRes2 = await fallbackAdapter.fix({
+        issue: {
+          key: "VP-46",
+          rule: "ts:S1481",
+          type: "CODE_SMELL",
+          severity: "MINOR",
+          file: "src/y.ts",
+          message: "unused",
+          effortMinutes: 5,
+        },
+        worktree: wt,
+        attempt: 1,
+      });
+      expect(fbRes2.ok).toBe(true);
+      expect(fbRes2.usedFallback).toBe(true);
+      expect(fbRes2.providerProfile).toBe("ollama");
+      expect(fallbackEvents).toHaveLength(1);
+    } finally {
+      fallbackAdapter.dispose();
+    }
+  });
 });
 
 describe("core: VegapunkDaemon", () => {

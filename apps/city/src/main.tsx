@@ -164,6 +164,50 @@ function App() {
     }
   };
 
+  const handleApprovePr = async ({
+    issueKey,
+    prUrl,
+  }: {
+    issueKey: string;
+    prUrl?: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch("./api/pr/approve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shiftId: selectedShiftId,
+          issueKey,
+          prUrl,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error || `HTTP ${res.status}` };
+      }
+      if (selectedShiftId) {
+        const shiftRes = await fetch(buildApiUrl("shift", selectedShiftId), {
+          cache: "no-store",
+        });
+        if (shiftRes.ok) {
+          const payload = (await shiftRes.json()) as { events?: unknown[] };
+          const valid: ContractLedgerEvent[] = [];
+          for (const item of payload.events ?? []) {
+            const parsed = safeParseLedgerEvent(item);
+            if (parsed.success) valid.push(parsed.data);
+          }
+          if (valid.length > 0) {
+            setAllEvents(valid);
+            setCursor(valid.length);
+          }
+        }
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     let pollTimer: number | null = null;
@@ -620,22 +664,33 @@ function App() {
         <div className="vp-header-right" style={{ fontSize: 12 }}>
           {providerState && (() => {
             const badge = formatProviderBadge(providerState);
+            const fallbackHint =
+              providerState.provider === "nvidia"
+                ? " · Auto-fallback: OLLAMA qwen3.5:9b"
+                : "";
             return (
               <button
                 type="button"
                 data-testid="provider-toggle-btn"
+                data-provider={providerState.provider}
+                data-model={providerState.model}
                 disabled={providerBusy}
                 onClick={() => {
                   void handleToggleProvider();
                 }}
-                title={`Click to switch Edison / Tirion to ${nextProviderKind(providerState.provider).toUpperCase()} for upcoming shifts`}
-                className="vp-hud-stat vp-hud-stat--png vp-provider-trigger"
-                style={{ "--px-border": badge.accent, "--px-val": badge.accent } as CSSProperties}
+                title={`${badge.label} (${badge.sublabel})${fallbackHint} · Click to switch to ${nextProviderKind(providerState.provider).toUpperCase()}`}
+                aria-label={`${badge.label} ${badge.sublabel} — click to switch provider`}
+                className="vp-png-btn vp-provider-png-btn"
               >
-                <span className="vp-provider-dot" style={{ background: badge.accent }} />
-                <span className="vp-provider-label">{badge.label}</span>
-                <span className="vp-hud-stat-val">{badge.sublabel}</span>
-                <span className="vp-provider-swap">⇄</span>
+                <img
+                  src={providerState.provider === "ollama" ? UI_PNG.btnOllama : UI_PNG.btnNvidia}
+                  alt={badge.label}
+                  className="vp-png-btn-md"
+                  style={{ height: 28 }}
+                />
+                <span className="sr-only">
+                  {badge.label} {badge.sublabel}
+                </span>
               </button>
             );
           })()}
@@ -864,6 +919,11 @@ function App() {
                 events={visibleContractEvents}
                 sonarEvidence={sonarEvidence}
                 satelliteNotes={satelliteNotes}
+                onApprovePr={
+                  streamMode !== "file" && selectedShiftItem?.source === "runs"
+                    ? handleApprovePr
+                    : undefined
+                }
               />
             )}
           </main>

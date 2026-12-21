@@ -1345,7 +1345,11 @@ export async function runOrResumeIssueWorkflow(
   const existing = loadCheckpoint(deps.stateDir, input.issue.key);
 
   if (existing && existing.checkpoint.phase !== "finished") {
-    const retriedStep = existing.checkpoint.nextNodeIds[0] ?? "unknown";
+    const completedSet = new Set(existing.checkpoint.completedNodeIds);
+    const retriedStep =
+      existing.checkpoint.nextNodeIds[0] ??
+      existing.checkpoint.scheduledNodeIds.find((nodeId) => !completedSet.has(nodeId)) ??
+      "unknown";
     const retryEventId = formatEventId(
       input.shiftId,
       `${input.issue.key}:${retriedStep}`,

@@ -129,7 +129,7 @@ describe("report: Slack configuration & formatting", () => {
     expect(serializedLocal).toContain("*Rolled Back:*\\n1");
     expect(serializedLocal).toContain("*Crashes / Retries:*");
     expect(serializedLocal).toContain("93 → 86");
-    expect(serializedLocal).toContain("*WHAT WENT WRONG*");
+    expect(serializedLocal).toContain("*WHAT WENT WRONG (Rejected / Rolled Back / Crashes)*");
     expect(serializedLocal).toContain("*Evidence Badges (Merged Fixes)*");
     expect(serializedLocal).toContain("*Satellite Sign-Off*");
     expect(serializedLocal).toContain("*Shaka:* Prioritized high-impact source fixes cleanly.");
@@ -141,6 +141,35 @@ describe("report: Slack configuration & formatting", () => {
     expect(serializedLocal).toContain("https://github.com/srinjoy356/night-shift-target/pull/");
     expect(serializedLocal).not.toContain("file:///");
     expect(serializedLocal).not.toContain("View Morning Report");
+
+    const actionBlocks = localOnlyPayload.blocks.filter((b) => b.type === "actions");
+    expect(actionBlocks).toHaveLength(1);
+    const approveBtn = actionBlocks[0]?.elements?.[0];
+    expect(
+      approveBtn && typeof approveBtn === "object" && "action_id" in approveBtn
+        ? approveBtn.action_id
+        : ""
+    ).toBe("vegapunk_approve_pr:VP-104");
+    expect(
+      approveBtn &&
+        typeof approveBtn === "object" &&
+        "text" in approveBtn &&
+        typeof approveBtn.text === "object"
+        ? approveBtn.text.text
+        : ""
+    ).toBe("Approve PR #101 (VP-104)");
+    expect(
+      JSON.parse(
+        approveBtn && typeof approveBtn === "object" && "value" in approveBtn
+          ? approveBtn.value
+          : "{}"
+      )
+    ).toEqual({
+      shiftId: "fake-s01",
+      issueKey: "VP-104",
+      prUrl: "https://github.com/srinjoy356/night-shift-target/pull/101",
+      prNumber: 101,
+    });
 
     const withHttpUrl = formatMorningReportSlackPayload(report, {
       channelId: "C_TEST",
@@ -372,5 +401,93 @@ describe("report: Slack chat.postMessage delivery, retries & deduplication", () 
       expect((err as SlackDeliveryError).slackError).toBe("channel_not_found");
     }
     expect(channelCalls).toBe(1);
+  });
+
+  it("strips noisy tool traces in WHAT WENT WRONG inside the Morning Report Slack payload", () => {
+    const events = loadFixtureEvents();
+    const baseEvents = [
+      ...events,
+      {
+        v: 1 as const,
+        id: "fake-s01:VP-NOISY:issue_rejected:1",
+        seq: 999,
+        ts: "2026-12-20T05:00:00Z",
+        shiftId: "fake-s01",
+        agent: "pythagoras" as const,
+        type: "issue_rejected" as const,
+        issueKey: "VP-NOISY",
+        state: "REJECTED" as const,
+        message:
+          "Rejected VP-NOISY: fixer_completed failed tool: shell, cd /wt && git diff tool: read_slice, src/x.ts",
+      },
+    ];
+    const rep = generateMorningReport(baseEvents);
+    const payload = formatMorningReportSlackPayload(rep, { channelId: "C_REPORT" });
+    const serialized = JSON.stringify(payload);
+    expect(serialized).toContain("*WHAT WENT WRONG (Rejected / Rolled Back / Crashes)*");
+    expect(serialized).toContain("VP-NOISY");
+    expect(serialized).not.toContain("git diff tool: read_slice");
+    expect(serialized).toContain("\"action_id\":\"vegapunk_approve_pr:VP-104\"");
+    expect(serialized).not.toContain("vegapunk_approve_pr:VP-NOISY");
+  });
+
+  it("batches >5 Needs You approval buttons, skips items without PR URLs, and formats single Sonar snapshots", () => {
+    const base = loadFixtureEvents();
+    const extraEvents = [...base];
+    for (let i = 1; i <= 5; i += 1) {
+      extraEvents.push({
+        v: 1,
+        id: `fake-s01:VP-EX-${i}:queued_for_human:1`,
+        seq: 1100 + i,
+        ts: "2026-12-20T05:10:00Z",
+        shiftId: "fake-s01",
+        agent: "lilith",
+        type: "queued_for_human",
+        issueKey: `VP-VERY-LONG-ISSUE-KEY-FOR-TRUNCATION-CHECK-NUMBER-${i}-ABCDE-${"X".repeat(25)}`,
+        state: "NEEDS_HUMAN",
+        message: `Queued extra #${i}`,
+        evidence: { prUrl: `https://github.com/srinjoy356/darkreader/pull/${200 + i}` },
+      });
+    }
+    extraEvents.push({
+      v: 1,
+      id: "fake-s01:VP-NO-PR:queued_for_human:1",
+      seq: 1110,
+      ts: "2026-12-20T05:11:00Z",
+      shiftId: "fake-s01",
+      agent: "shaka",
+      type: "queued_for_human",
+      issueKey: "VP-NO-PR",
+      state: "NEEDS_HUMAN",
+      message: "Awaiting PR creation",
+    });
+
+    const repBeforeOnly = generateMorningReport(extraEvents, {
+      sonarEvidence: {
+        before: {
+          projectKey: "srinjoy356_darkreader",
+          capturedAt: "2026-12-20T01:00:00Z",
+          debtMinutes: 400,
+          bugs: 5,
+          vulnerabilities: 1,
+          codeSmells: 40,
+          securityHotspots: 0,
+          totalIssues: 46,
+        },
+      },
+    });
+    const payload = formatMorningReportSlackPayload(repBeforeOnly, { channelId: "C_BATCH" });
+    const actionsBlocks = payload.blocks.filter((b) => b.type === "actions");
+    expect(actionsBlocks).toHaveLength(2);
+    expect(actionsBlocks[0]?.elements).toHaveLength(5);
+    expect(actionsBlocks[1]?.elements).toHaveLength(1);
+    const secondBtn = actionsBlocks[1]?.elements?.[0];
+    expect(
+      secondBtn && typeof secondBtn === "object" && "text" in secondBtn && typeof secondBtn.text === "object"
+        ? secondBtn.text.text.length
+        : 0
+    ).toBeLessThanOrEqual(75);
+    expect(JSON.stringify(payload)).toContain("SonarQube Baseline Snapshot");
+    expect(JSON.stringify(payload)).not.toContain("vegapunk_approve_pr:VP-NO-PR");
   });
 });
