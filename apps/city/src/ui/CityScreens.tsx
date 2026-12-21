@@ -11,11 +11,17 @@ import {
   executeReportPrApproval,
   filterAndReverseLogs,
   formatBuildingLabel,
-  formatIncidentPreview,
   formatShortTime,
   issueAccentColor,
   ledgerTypeStyle,
 } from "./cityViewHelpers.js";
+import { MorningNewspaper } from "./MorningNewspaper.js";
+import {
+  buildMorningNewspaperHtml,
+  buildMorningNewspaperViewModel,
+  loadEmbeddedNewspaperAssets,
+} from "./morningNewspaperModel.js";
+import { PythagorasDeliveryStage, type DeliveryPhase } from "./PythagorasDeliveryStage.js";
 import { ROLE_PNG, UI_PNG } from "./uiAssets.js";
 
 export function IssuesScreen({ cityState }: { cityState: CityState }) {
@@ -607,10 +613,10 @@ export function ReportScreen({
   sonarEvidence,
   satelliteNotes,
   onApprovePr,
-  initialExpandedFailures = {},
   initialConfirmApproveKey = null,
   initialApprovingKey = null,
   initialApproveErrors = {},
+  initialDeliveryPhase,
 }: {
   events: readonly ContractLedgerEvent[];
   sonarEvidence: SonarBeforeAfterEvidence | null;
@@ -623,11 +629,9 @@ export function ReportScreen({
   initialConfirmApproveKey?: string | null;
   initialApprovingKey?: string | null;
   initialApproveErrors?: Record<string, string>;
+  initialDeliveryPhase?: DeliveryPhase;
 }) {
   const [copied, setCopied] = useState(false);
-  const [expandedSat, setExpandedSat] = useState<Partial<Record<AgentId, boolean>>>({});
-  const [expandedFailures, setExpandedFailures] =
-    useState<Record<string, boolean>>(initialExpandedFailures);
   const [confirmApproveKey, setConfirmApproveKey] = useState<string | null>(
     initialConfirmApproveKey
   );
@@ -645,11 +649,19 @@ export function ReportScreen({
   );
 
   const s = report.summary;
-  const needsHumanRows = s.issues.filter((i) => i.finalState === "NEEDS_HUMAN");
-  const mergedRows = s.issues.filter((i) => i.finalState === "MERGED");
   const satellites = useMemo(
     () => buildReportSatelliteCards(events, satelliteNotes),
     [events, satelliteNotes]
+  );
+  const newspaperModel = useMemo(
+    () =>
+      buildMorningNewspaperViewModel({
+        report,
+        satellites,
+        sonarEvidence,
+        events,
+      }),
+    [report, satellites, sonarEvidence, events]
   );
 
   const handleCopyDiscord = async () => {
@@ -662,456 +674,45 @@ export function ReportScreen({
     }
   };
 
+  const handleExportHtml = async () => {
+    const embedded = await loadEmbeddedNewspaperAssets();
+    const html = buildMorningNewspaperHtml(
+      newspaperModel,
+      (file) => embedded[file] ?? `./newspaper/${file}`
+    );
+    downloadTextFile(`morning-newspaper-${s.shiftId}.html`, html, "text/html");
+  };
+
   return (
     <div className="vp-screen-scroll" data-testid="report-screen">
-      <div className="vp-panel">
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 10,
-            marginBottom: 10,
+      <PythagorasDeliveryStage shiftId={s.shiftId} initialPhase={initialDeliveryPhase}>
+        <MorningNewspaper
+          model={newspaperModel}
+          copied={copied}
+          onCopyDiscord={() => void handleCopyDiscord()}
+          onExportMd={() =>
+            downloadTextFile(`report-${s.shiftId}.md`, report.markdown, "text/markdown")
+          }
+          onExportHtml={() => void handleExportHtml()}
+          canApprovePr={Boolean(onApprovePr)}
+          confirmApproveKey={confirmApproveKey}
+          approvingKey={approvingKey}
+          approveErrors={approveErrors}
+          onRequestApprove={(issueKey) => setConfirmApproveKey(issueKey)}
+          onCancelApprove={() => setConfirmApproveKey(null)}
+          onConfirmApprove={(issueKey, prUrl) => {
+            if (!onApprovePr) return;
+            void executeReportPrApproval({
+              issueKey,
+              prUrl,
+              onApprovePr,
+              setApprovingKey,
+              setConfirmApproveKey,
+              setApproveErrors,
+            });
           }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <img
-              src={UI_PNG.titleMorningNewspaper}
-              alt="Morning Newspaper"
-              className="vp-png-panel-hdr vp-anim-pop"
-            />
-            {s.hasSynthetic && (
-              <img
-                src={UI_PNG.statusSimulatedLedger}
-                alt="SIMULATED"
-                className="vp-png-badge"
-              />
-            )}
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-            <button
-              type="button"
-              aria-label={copied ? "Copied" : "Copy Discord"}
-              className="vp-png-btn vp-sheen-wrap"
-              onClick={() => void handleCopyDiscord()}
-            >
-              <img
-                src={copied ? UI_PNG.badgeCopied : UI_PNG.btnCopyDiscord}
-                alt=""
-                className={`vp-png-btn-md ${copied ? "vp-anim-pop" : ""}`}
-              />
-              <span className="sr-only">{copied ? "Copied" : "Copy Discord"}</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Export .md"
-              className="vp-png-btn"
-              onClick={() => downloadTextFile(`report-${s.shiftId}.md`, report.markdown, "text/markdown")}
-            >
-              <img src={UI_PNG.btnExportMd} alt="" className="vp-png-btn-md" />
-              <span className="sr-only">Export .md</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Export .html"
-              className="vp-png-btn"
-              onClick={() => downloadTextFile(`report-${s.shiftId}.html`, report.html, "text/html")}
-            >
-              <img src={UI_PNG.btnExportHtml} alt="" className="vp-png-btn-md" />
-              <span className="sr-only">Export .html</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="vp-grid-cards">
-          <div className="vp-metric-card" style={{ "--px-accent": "#34d399" } as CSSProperties}>
-            <div className="vp-metric-hdr">
-              <span>HEADLINE OUTCOMES</span>
-              <span className="vp-room-tag">SHIFT {s.shiftId}</span>
-            </div>
-            <div className="vp-metric-grid">
-              <div className="vp-metric-tile" style={{ "--px-tile": "#38bdf8" } as CSSProperties}>
-                <span className="vp-metric-tile-label">ATTEMPTED</span>
-                <span className="vp-metric-tile-val">{s.attempted}</span>
-              </div>
-              <div className="vp-metric-tile" style={{ "--px-tile": "#34d399" } as CSSProperties}>
-                <span className="vp-metric-tile-label">MERGED</span>
-                <span className="vp-metric-tile-val">{s.merged}</span>
-              </div>
-              <div className="vp-metric-tile" style={{ "--px-tile": "#fbbf24" } as CSSProperties}>
-                <span className="vp-metric-tile-label">NEEDS YOU</span>
-                <span className="vp-metric-tile-val">{s.needsHuman}</span>
-              </div>
-              <div className="vp-metric-tile" style={{ "--px-tile": "#f43f5e" } as CSSProperties}>
-                <span className="vp-metric-tile-label">REJECT / REVERT</span>
-                <span className="vp-metric-tile-val">
-                  {s.rejected} / {s.rolledBack}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="vp-metric-card" style={{ "--px-accent": "#fbbf24" } as CSSProperties}>
-            <div className="vp-metric-hdr">
-              <span>DEBT &amp; ECONOMICS</span>
-              <span className="vp-room-tag">LEDGER SPINE</span>
-            </div>
-            <div className="vp-metric-grid">
-              <div className="vp-metric-tile" style={{ "--px-tile": "#34d399" } as CSSProperties}>
-                <span className="vp-metric-tile-label">NET DEBT BURNED</span>
-                <span className="vp-metric-tile-val">{s.debtMinutesBurned}m</span>
-              </div>
-              <div className="vp-metric-tile" style={{ "--px-tile": "#fcd34d" } as CSSProperties}>
-                <span className="vp-metric-tile-label">COST USD</span>
-                <span className="vp-metric-tile-val">${s.costUsd.toFixed(2)}</span>
-              </div>
-              <div className="vp-metric-tile" style={{ "--px-tile": "#f43f5e" } as CSSProperties}>
-                <span className="vp-metric-tile-label">CRASHES</span>
-                <span className="vp-metric-tile-val">{s.crashes}</span>
-              </div>
-              <div className="vp-metric-tile" style={{ "--px-tile": "#a78bfa" } as CSSProperties}>
-                <span className="vp-metric-tile-label">STEP RETRIES</span>
-                <span className="vp-metric-tile-val">{s.retriesAfterCrash}</span>
-              </div>
-            </div>
-          </div>
-
-          {sonarEvidence?.before && sonarEvidence?.after && (
-            <div className="vp-metric-card" style={{ "--px-accent": "#38bdf8" } as CSSProperties}>
-              <div className="vp-metric-hdr">
-                <span>SONARQUBE BEFORE / AFTER</span>
-                <span className="vp-room-tag">{sonarEvidence.after.projectKey}</span>
-              </div>
-              <div className="vp-metric-grid">
-                <div className="vp-metric-tile" style={{ "--px-tile": "#38bdf8" } as CSSProperties}>
-                  <span className="vp-metric-tile-label">ISSUES</span>
-                  <span className="vp-metric-tile-val">
-                    {sonarEvidence.before.totalIssues} → {sonarEvidence.after.totalIssues}
-                  </span>
-                </div>
-                <div className="vp-metric-tile" style={{ "--px-tile": "#34d399" } as CSSProperties}>
-                  <span className="vp-metric-tile-label">DEBT</span>
-                  <span className="vp-metric-tile-val">
-                    {sonarEvidence.before.debtMinutes}m → {sonarEvidence.after.debtMinutes}m
-                  </span>
-                </div>
-                <div className="vp-metric-tile" style={{ "--px-tile": "#fbbf24" } as CSSProperties}>
-                  <span className="vp-metric-tile-label">BUGS / VULNS</span>
-                  <span className="vp-metric-tile-val">
-                    {sonarEvidence.after.bugs} / {sonarEvidence.after.vulnerabilities}
-                  </span>
-                </div>
-                <div className="vp-metric-tile" style={{ "--px-tile": "#a78bfa" } as CSSProperties}>
-                  <span className="vp-metric-tile-label">CODE SMELLS</span>
-                  <span className="vp-metric-tile-val">
-                    {sonarEvidence.before.codeSmells} → {sonarEvidence.after.codeSmells}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="vp-panel">
-        <div className="vp-metric-hdr" style={{ marginBottom: 8 }}>
-          <span>WHAT WENT WRONG (HONEST FAILURE LOG)</span>
-          <span className="vp-room-tag">{s.failures.length} INCIDENTS</span>
-        </div>
-        {s.failures.length === 0 ? (
-          <div className="vp-gate-reason">No crashes, rejections, rollbacks, or budget stops in this slice.</div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
-            {s.failures.map((f, idx) => {
-              const rowKey = `${f.eventId}-${idx}`;
-              const preview = formatIncidentPreview(f.message, 210);
-              const isExpanded = Boolean(expandedFailures[rowKey]);
-              return (
-                <div
-                  key={rowKey}
-                  className="vp-ledger-row vp-report-failure-row"
-                  style={{ "--px-border": "#f43f5e" } as CSSProperties}
-                >
-                  <span
-                    className="vp-ledger-type"
-                    style={
-                      {
-                        "--px-type-border": "#f43f5e",
-                        "--px-type-bg": "#2b0916",
-                        "--px-type-fg": "#fda4af",
-                      } as CSSProperties
-                    }
-                  >
-                    {f.kind}
-                  </span>
-                  <span className="vp-ledger-time" title={f.ts}>
-                    {formatShortTime(f.ts)}
-                  </span>
-                  {f.issueKey ? <span className="vp-ledger-issue">{f.issueKey}</span> : null}
-                  {f.rule ? <span className="vp-room-tag">{f.rule}</span> : null}
-                  {f.file ? <span className="vp-room-tag">{f.file}</span> : null}
-                  <span className="vp-ledger-msg">
-                    {isExpanded ? preview.full : preview.summary}
-                    {preview.truncated && (
-                      <button
-                        type="button"
-                        className="vp-inline-expand-btn"
-                        onClick={() =>
-                          setExpandedFailures((prev) => ({
-                            ...prev,
-                            [rowKey]: !prev[rowKey],
-                          }))
-                        }
-                      >
-                        {isExpanded ? "HIDE TRACE" : "DETAILS"}
-                      </button>
-                    )}
-                    {f.failedGates && f.failedGates.length > 0 && (
-                      <div className="vp-issue-log" style={{ marginTop: 4 }}>
-                        Failed gates: {f.failedGates.map((g) => g.gateId).join(", ")}
-                      </div>
-                    )}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      <div className="vp-panel">
-        <div className="vp-metric-hdr" style={{ marginBottom: 8 }}>
-          <span>NEEDS HUMAN &amp; MERGED EVIDENCE BADGES</span>
-          <span className="vp-room-tag">
-            {needsHumanRows.length} QUEUED · {mergedRows.length} MERGED
-          </span>
-        </div>
-        <div className="vp-grid-cards">
-          {[...needsHumanRows, ...mergedRows].map((row) => {
-            const isMerged = row.finalState === "MERGED";
-            return (
-              <div
-                key={row.issueKey}
-                className="vp-issue-card"
-                style={{ "--px-accent": isMerged ? "#34d399" : "#fbbf24" } as CSSProperties}
-              >
-                <div className="vp-card-top">
-                  <span className="vp-issue-key">{row.issueKey}</span>
-                  <img
-                    src={isMerged ? UI_PNG.statusDone : UI_PNG.statusApprovalRequired}
-                    alt={row.finalState}
-                    className="vp-png-badge-sm"
-                  />
-                </div>
-                <div className="vp-spec-grid">
-                  <div className="vp-spec-cell">
-                    <div className="vp-spec-label">TESTS</div>
-                    <div className="vp-spec-val" style={{ color: "#6ee7b7" }}>
-                      {row.testsBefore ?? "—"} → {row.testsAfter ?? "—"}
-                    </div>
-                  </div>
-                  <div className="vp-spec-cell">
-                    <div className="vp-spec-label">DEBT BURNED</div>
-                    <div className="vp-spec-val" style={{ color: "#fcd34d" }}>
-                      {row.debtMinutes}m
-                    </div>
-                  </div>
-                </div>
-                {row.rule || row.file || row.humanApproved !== undefined ? (
-                  <div className="vp-issue-log">
-                    {[
-                      row.rule ? `rule: ${row.rule}` : null,
-                      row.file ? `file: ${row.file}` : null,
-                      row.humanApproved === true
-                        ? "approved: human"
-                        : row.humanApproved === false
-                          ? "approved: auto"
-                          : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </div>
-                ) : null}
-                {row.reason && <div className="vp-issue-log">{row.reason}</div>}
-                {(row.prUrl || row.sonarUrl || (onApprovePr && !isMerged && row.prUrl)) && (
-                  <div className="vp-link-row">
-                    {row.prUrl && (
-                      <a
-                        href={row.prUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={`Open PR for ${row.issueKey}`}
-                        className="vp-png-action-link"
-                      >
-                        <img src={UI_PNG.btnOpenPr} alt="OPEN PR" className="vp-png-btn-sm" />
-                        <span className="sr-only">OPEN PR</span>
-                      </a>
-                    )}
-                    {row.sonarUrl && (
-                      <a
-                        href={row.sonarUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={`Open Sonar Gate for ${row.issueKey}`}
-                        className="vp-png-action-link"
-                      >
-                        <img src={UI_PNG.btnSonarGate} alt="SONAR GATE" className="vp-png-btn-sm" />
-                        <span className="sr-only">SONAR GATE</span>
-                      </a>
-                    )}
-                    {onApprovePr && !isMerged && row.prUrl && (
-                      confirmApproveKey === row.issueKey ? (
-                        <span className="vp-approve-confirm-wrap">
-                          <button
-                            type="button"
-                            data-testid={`confirm-approve-pr-btn-${row.issueKey}`}
-                            disabled={approvingKey === row.issueKey}
-                            aria-label={`Confirm merge PR for ${row.issueKey}`}
-                            className="vp-png-btn"
-                            onClick={() =>
-                              void executeReportPrApproval({
-                                issueKey: row.issueKey,
-                                prUrl: row.prUrl,
-                                onApprovePr,
-                                setApprovingKey,
-                                setConfirmApproveKey,
-                                setApproveErrors,
-                              })
-                            }
-                          >
-                            <img
-                              src={UI_PNG.btnConfirmMerge}
-                              alt="CONFIRM MERGE"
-                              className="vp-png-btn-sm"
-                              style={{ opacity: approvingKey === row.issueKey ? 0.6 : 1 }}
-                            />
-                            <span className="sr-only">
-                              {approvingKey === row.issueKey ? "MERGING..." : "CONFIRM MERGE"}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={approvingKey === row.issueKey}
-                            aria-label={`Cancel merge for ${row.issueKey}`}
-                            className="vp-png-btn"
-                            onClick={() => setConfirmApproveKey(null)}
-                          >
-                            <img src={UI_PNG.btnCancel} alt="CANCEL" className="vp-png-btn-sm" />
-                            <span className="sr-only">CANCEL</span>
-                          </button>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          data-testid={`approve-pr-btn-${row.issueKey}`}
-                          disabled={approvingKey === row.issueKey}
-                          aria-label={`Human approve PR for ${row.issueKey}`}
-                          className="vp-png-btn"
-                          onClick={() => setConfirmApproveKey(row.issueKey)}
-                        >
-                          <img
-                            src={UI_PNG.btnHumanApprovePr}
-                            alt="HUMAN APPROVE PR"
-                            className="vp-png-btn-sm"
-                          />
-                          <span className="sr-only">HUMAN APPROVE PR</span>
-                        </button>
-                      )
-                    )}
-                  </div>
-                )}
-                {approveErrors[row.issueKey] && (
-                  <div className="vp-approve-err">{approveErrors[row.issueKey]}</div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="vp-panel">
-        <div className="vp-metric-hdr" style={{ marginBottom: 10 }}>
-          <span>SATELLITE SIGN-OFF</span>
-          <span className="vp-room-tag">
-            {satellites.filter((sat) => sat.count > 0 || sat.isSignedOff).length}/6 ACTIVE · CREW LOG
-          </span>
-        </div>
-        <div className="vp-sat-grid">
-          {satellites.map((sat) => {
-            const accent = SPRITES[sat.id]?.colour ?? "#38bdf8";
-            const rolePng = ROLE_PNG[sat.id];
-            const isIdle = sat.count === 0 && !sat.isSignedOff;
-            const isLong = sat.text.length > 175;
-            const isExpanded = Boolean(expandedSat[sat.id]);
-            return (
-              <div
-                key={sat.id}
-                className={`vp-sat-card ${isIdle ? "is-standby" : ""}`}
-                style={{ "--px-border": accent } as CSSProperties}
-              >
-                <div className="vp-sat-card-head">
-                  <div className="vp-sat-identity">
-                    <AgentHeadThumb agentId={sat.id} size="lg" />
-                    <div style={{ minWidth: 0 }}>
-                      <div className="vp-sat-name" style={{ color: accent }}>
-                        {AGENTS[sat.id].name}
-                      </div>
-                      <div className="vp-sat-role-row">
-                        {rolePng ? (
-                          <img src={rolePng} alt={AGENTS[sat.id].role} className="vp-png-role-sm" />
-                        ) : (
-                          <span className="vp-room-tag">{AGENTS[sat.id].role}</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={`vp-sat-count ${sat.isSignedOff ? "is-signed" : ""}`}
-                    style={{ "--px-accent": accent } as CSSProperties}
-                  >
-                    {sat.count > 0 ? `${sat.count} EVT` : "STANDBY"}
-                  </span>
-                </div>
-
-                <div className="vp-sat-note-box">
-                  <p className={`vp-sat-note-text ${!isExpanded && isLong ? "is-clamped" : ""}`}>
-                    {sat.text}
-                  </p>
-                  {isLong && (
-                    <button
-                      type="button"
-                      className="vp-sat-expand-btn"
-                      onClick={() =>
-                        setExpandedSat((prev) => ({ ...prev, [sat.id]: !prev[sat.id] }))
-                      }
-                    >
-                      {isExpanded ? "SHOW LESS" : "READ FULL LOG"}
-                    </button>
-                  )}
-                </div>
-
-                <div className="vp-sat-card-foot">
-                  <span className="vp-sat-foot-tag">
-                    {sat.isSignedOff
-                      ? "OMEGA SIGN-OFF"
-                      : sat.latestType
-                        ? `LATEST: ${sat.latestType.toUpperCase()}`
-                        : "NO DISPATCHES"}
-                  </span>
-                  <span className="vp-sat-foot-meta">
-                    {sat.latestIssueKey
-                      ? sat.latestIssueKey
-                      : sat.latestTs
-                        ? formatShortTime(sat.latestTs)
-                        : AGENTS[sat.id].home.replace("_", " ").toUpperCase()}
-                  </span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+        />
+      </PythagorasDeliveryStage>
     </div>
   );
 }
