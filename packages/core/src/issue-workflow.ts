@@ -353,6 +353,14 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         issueKey: issue.key,
         state: "CLAIMED",
         message: `Shaka claimed ${issue.key} (${issue.severity} ${issue.type})`,
+        data: {
+          rule: issue.rule,
+          type: issue.type,
+          severity: issue.severity,
+          file: issue.file,
+          effortMinutes: issue.effortMinutes,
+          issueMessage: issue.message,
+        },
       });
       emitHandoff(
         issue.key,

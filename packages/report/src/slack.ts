@@ -1,4 +1,4 @@
-import { buildDeterministicSatelliteNotes } from "./generator.js";
+import { buildDeterministicSatelliteNotes, sanitizeFailureDetail } from "./generator.js";
 import type { MorningReportOutput, ReportSatelliteKey } from "./types.js";
 
 export type SlackFetchLike = typeof globalThis.fetch;
@@ -309,22 +309,8 @@ function truncateButtonLabel(text: string, maxChars = 75): string {
   return `${text.slice(0, Math.max(0, maxChars - 1))}…`;
 }
 
-const TRAILING_SEPARATOR_CHARS = new Set([",", ":", ";", "-", " ", "\t", "\r", "\n"]);
-
-function trimTrailingSeparators(text: string): string {
-  let end = text.length;
-  while (end > 0 && TRAILING_SEPARATOR_CHARS.has(text[end - 1]!)) {
-    end -= 1;
-  }
-  return end === text.length ? text : text.slice(0, end);
-}
-
-function cleanFailureReasonForSlack(raw: string): string {
-  const singleLine = raw.replace(/\s+/g, " ").trim();
-  const toolIdx = singleLine.search(/\btool:\s*(shell|read_slice|apply_patch|diff_context|grep)\b/i);
-  const clipped =
-    toolIdx > 24 ? `${trimTrailingSeparators(singleLine.slice(0, toolIdx))} …` : singleLine;
-  return truncateText(clipped, 260);
+function formatFailureForSlack(raw: string): string {
+  return sanitizeFailureDetail(raw, 260);
 }
 
 function formatBoundedListSection(
@@ -481,8 +467,14 @@ export function formatMorningReportSlackPayload(
     "*Needs You*",
     needsHumanRows.map((row) => {
       const prPart = row.prUrl ? formatMrkdwnLink(row.prUrl, "PR") : "No PR";
-      const reason = row.reason ? ` — ${escapeMrkdwn(row.reason)}` : "";
-      return `• *${escapeMrkdwn(row.issueKey)}*: ${prPart}${reason}`;
+      const meta = [
+        row.rule ? `rule:\`${escapeMrkdwn(row.rule)}\`` : null,
+        row.file ? `file:\`${escapeMrkdwn(row.file)}\`` : null,
+        row.attempts ? `attempts:${row.attempts}` : null,
+      ].filter(Boolean);
+      const metaText = meta.length > 0 ? ` (${meta.join(" | ")})` : "";
+      const reason = row.reason ? ` — ${escapeMrkdwn(formatFailureForSlack(row.reason))}` : "";
+      return `• *${escapeMrkdwn(row.issueKey)}*${metaText}: ${prPart}${reason}`;
     }),
     "_None — no items awaiting human approval._"
   );
@@ -523,10 +515,17 @@ export function formatMorningReportSlackPayload(
 
   const failureBlock = formatBoundedListSection(
     "*WHAT WENT WRONG (Rejected / Rolled Back / Crashes)*",
-    s.failures.map(
-      (f) =>
-        `• *[${escapeMrkdwn(f.kind.toUpperCase())}]* \`${escapeMrkdwn(f.ts)}\` ${f.issueKey ? `(${escapeMrkdwn(f.issueKey)}) ` : ""}${escapeMrkdwn(cleanFailureReasonForSlack(f.message))} (\`${escapeMrkdwn(f.eventId)}\`)`
-    ),
+    s.failures.map((f) => {
+      const meta = [
+        f.rule ? `rule:\`${escapeMrkdwn(f.rule)}\`` : null,
+        f.file ? `file:\`${escapeMrkdwn(f.file)}\`` : null,
+        f.failedGates?.length
+          ? `failed:${f.failedGates.map((g) => `\`${escapeMrkdwn(g.gateId)}\``).join(",")}`
+          : null,
+      ].filter(Boolean);
+      const metaText = meta.length > 0 ? `[${meta.join(" | ")}] ` : "";
+      return `• *[${escapeMrkdwn(f.kind.toUpperCase())}]* \`${escapeMrkdwn(f.ts)}\` ${f.issueKey ? `(${escapeMrkdwn(f.issueKey)}) ` : ""}${metaText}${escapeMrkdwn(formatFailureForSlack(f.message))} (\`${escapeMrkdwn(f.eventId)}\`)`;
+    }),
     "_No rejections, rollbacks, or crashes recorded this shift._"
   );
   if (failureBlock && blocks.length < MAX_SLACK_BLOCKS) {
@@ -537,13 +536,22 @@ export function formatMorningReportSlackPayload(
   const mergedBlock = formatBoundedListSection(
     "*Evidence Badges (Merged Fixes)*",
     mergedRows.map((row) => {
+      const approvalBadge =
+        row.humanApproved === true
+          ? "approved:human"
+          : row.humanApproved === false
+            ? "approved:auto"
+            : null;
       const badges = [
+        row.rule ? `rule:\`${escapeMrkdwn(row.rule)}\`` : null,
+        row.file ? `file:\`${escapeMrkdwn(row.file)}\`` : null,
         row.testsBefore && row.testsAfter
           ? `tests: ${escapeMrkdwn(row.testsBefore)}→${escapeMrkdwn(row.testsAfter)}`
           : null,
         row.prUrl ? formatMrkdwnLink(row.prUrl, "PR") : null,
         row.sonarUrl ? formatMrkdwnLink(row.sonarUrl, "Sonar") : null,
         row.commitSha ? `commit:\`${escapeMrkdwn(row.commitSha.slice(0, 7))}\`` : null,
+        approvalBadge,
         `debt:-${row.debtMinutes}m`,
       ].filter(Boolean);
       return `• *${escapeMrkdwn(row.issueKey)}*: ${badges.join(" | ")}`;

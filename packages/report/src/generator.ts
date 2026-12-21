@@ -1,6 +1,7 @@
 import type { IssueState, LedgerEvent } from "@vegapunk/contract";
 import type {
   FailureEntry,
+  GateOutcomeSummary,
   IssueOutcomeRow,
   MorningReportOptions,
   MorningReportOutput,
@@ -78,6 +79,300 @@ function formatSignedDelta(delta: number, suffix = ""): string {
   return `${delta}${suffix}`;
 }
 
+const TOOL_TRACE_NAMES = ["shell", "read_slice", "apply_patch", "diff_context", "grep"] as const;
+const TRAILING_SEPARATORS = new Set([",", ":", ";", "-", " ", "\t", "\r", "\n"]);
+
+function trimTrailingSeparators(text: string): string {
+  let end = text.length;
+  while (end > 0 && TRAILING_SEPARATORS.has(text[end - 1]!)) {
+    end -= 1;
+  }
+  return end === text.length ? text : text.slice(0, end);
+}
+
+function collapseWhitespace(text: string): string {
+  let out = "";
+  let inSpace = true;
+  for (const ch of text) {
+    const isWs = ch === " " || ch === "\t" || ch === "\n" || ch === "\r";
+    if (isWs) {
+      if (!inSpace) {
+        out += " ";
+        inSpace = true;
+      }
+    } else {
+      out += ch;
+      inSpace = false;
+    }
+  }
+  return inSpace && out.endsWith(" ") ? out.slice(0, -1) : out;
+}
+
+function truncateDetail(text: string, maxChars: number): string {
+  if (text.length <= maxChars) {
+    return text;
+  }
+  return `${text.slice(0, Math.max(0, maxChars - 1))}…`;
+}
+
+function findToolTraceStart(text: string): number {
+  const lower = text.toLowerCase();
+  let searchFrom = 0;
+  while (searchFrom < lower.length) {
+    const idx = lower.indexOf("tool:", searchFrom);
+    if (idx === -1) {
+      return -1;
+    }
+    let pos = idx + 5;
+    while (pos < lower.length && (lower[pos] === " " || lower[pos] === "\t")) {
+      pos += 1;
+    }
+    for (const toolName of TOOL_TRACE_NAMES) {
+      if (lower.startsWith(toolName, pos)) {
+        return idx;
+      }
+    }
+    searchFrom = idx + 5;
+  }
+  return -1;
+}
+
+function normalizeFallbackLine(line: string): string {
+  const fbIdx = line.indexOf("[fallback ");
+  if (fbIdx === -1) {
+    return line;
+  }
+  const arrowIdx = line.indexOf("->", fbIdx);
+  if (arrowIdx === -1) {
+    return line;
+  }
+  const colonSpaceIdx = line.indexOf(": ", arrowIdx);
+  const closeIdx = line.indexOf("]", arrowIdx);
+  const modelEnd =
+    colonSpaceIdx !== -1 && (closeIdx === -1 || colonSpaceIdx < closeIdx)
+      ? colonSpaceIdx
+      : closeIdx;
+  if (modelEnd === -1) {
+    return line;
+  }
+  const prefix = line.slice(0, fbIdx);
+  const models = line.slice(fbIdx + 10, modelEnd).trim();
+  const afterClose = closeIdx !== -1 ? line.slice(closeIdx + 1).trim() : "";
+  if (!afterClose) {
+    return `${prefix}[fallback ${models}]`;
+  }
+  const tailToolIdx = findToolTraceStart(afterClose);
+  const cleanTail = tailToolIdx >= 0 ? trimTrailingSeparators(afterClose.slice(0, tailToolIdx)) : afterClose;
+  return cleanTail ? `${prefix}[fallback ${models}] ${cleanTail}` : `${prefix}[fallback ${models}]`;
+}
+
+/**
+ * Removes raw multiline Tirion tool-call traces, rate-limit retry noise, and repetitive
+ * checklist boilerplate from failure messages without complex backtracking regexes.
+ */
+export function sanitizeFailureDetail(raw: string, maxChars = 260): string {
+  const normalized = raw.replaceAll("\r\n", "\n").trim();
+  if (!normalized) {
+    return "";
+  }
+  const lines = normalized.split("\n");
+  const kept: string[] = [];
+  let inSummaryBullets = false;
+  let truncatedByTool = false;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const lower = trimmed.toLowerCase();
+    if (lower === "**what i did:**" || lower === "**check status:**") {
+      inSummaryBullets = true;
+      continue;
+    }
+    if (lower.startsWith("tirion: provider retry")) {
+      const closeIdx = trimmed.indexOf("]");
+      if (closeIdx !== -1 && closeIdx + 1 < trimmed.length) {
+        const afterRetry = collapseWhitespace(trimmed.slice(closeIdx + 1));
+        if (afterRetry && findToolTraceStart(afterRetry) === -1) {
+          kept.push(afterRetry);
+        }
+      }
+      continue;
+    }
+    if (inSummaryBullets && trimmed.startsWith("- ")) {
+      continue;
+    }
+    inSummaryBullets = false;
+
+    const cleanFallback = normalizeFallbackLine(trimmed);
+    const toolIdx = findToolTraceStart(cleanFallback);
+    if (toolIdx === 0) {
+      truncatedByTool = true;
+      continue;
+    }
+    if (toolIdx > 0) {
+      const beforeTool = trimTrailingSeparators(cleanFallback.slice(0, toolIdx));
+      if (beforeTool.length > 0 && kept.length === 0) {
+        kept.push(beforeTool);
+      }
+      truncatedByTool = true;
+      break;
+    }
+    if (!kept.includes(cleanFallback)) {
+      kept.push(cleanFallback);
+    }
+  }
+
+  let joined = collapseWhitespace(kept.join("; "));
+  if (truncatedByTool && joined.length > 0 && !joined.endsWith("…")) {
+    joined = `${joined} …`;
+  }
+  if (!joined) {
+    return truncateDetail(collapseWhitespace(normalized), maxChars);
+  }
+  return truncateDetail(joined, maxChars);
+}
+
+interface IssueAccumulator {
+  fixStartedCount: number;
+  maxAttempt: number;
+  gates: Map<string, GateOutcomeSummary>;
+}
+
+function applyClaimedMetadata(ev: LedgerEvent, row: IssueOutcomeRow): void {
+  const data = ev.data;
+  if (data) {
+    if (typeof data.rule === "string" && data.rule.trim()) row.rule = data.rule.trim();
+    if (typeof data.file === "string" && data.file.trim()) row.file = data.file.trim();
+    if (typeof data.severity === "string" && data.severity.trim()) row.severity = data.severity.trim();
+    if (typeof data.type === "string" && data.type.trim()) row.issueType = data.type.trim();
+    if (typeof data.issueMessage === "string" && data.issueMessage.trim()) {
+      row.issueTitle = data.issueMessage.trim();
+    }
+  }
+  // Back-parse legacy format: "Shaka claimed <KEY> (<SEVERITY> <TYPE>)"
+  const openParen = ev.message.lastIndexOf("(");
+  const closeParen = ev.message.lastIndexOf(")");
+  if (openParen !== -1 && closeParen > openParen + 1) {
+    const inside = ev.message.slice(openParen + 1, closeParen).trim();
+    const spaceIdx = inside.indexOf(" ");
+    if (spaceIdx > 0) {
+      row.severity ??= inside.slice(0, spaceIdx).trim();
+      row.issueType ??= inside.slice(spaceIdx + 1).trim();
+    }
+  }
+}
+
+function applyHandoffMetadata(ev: LedgerEvent, row: IssueOutcomeRow): void {
+  // Back-parse legacy format: "Triaged <RULE> (<N>m debt); ..."
+  const prefix = "Triaged ";
+  if (!ev.message.startsWith(prefix)) {
+    return;
+  }
+  const parenIdx = ev.message.indexOf(" (", prefix.length);
+  if (parenIdx > prefix.length) {
+    const rule = ev.message.slice(prefix.length, parenIdx).trim();
+    if (rule) {
+      row.rule ??= rule;
+    }
+  }
+}
+
+function applyGateMetadata(
+  ev: LedgerEvent,
+  row: IssueOutcomeRow,
+  gates: Map<string, GateOutcomeSummary>
+): void {
+  const gateRaw = ev.data?.gate;
+  if (!gateRaw || typeof gateRaw !== "object") {
+    return;
+  }
+  const gate = gateRaw as Record<string, unknown>;
+  const gateId = typeof gate.gateId === "string" ? gate.gateId.trim() : "";
+  const status = typeof gate.status === "string" ? gate.status.trim() : "";
+  const reason = typeof gate.reason === "string" && gate.reason.trim() ? gate.reason.trim() : undefined;
+  if (gateId && status) {
+    gates.set(gateId, { gateId, status, ...(reason ? { reason } : {}) });
+  }
+  const gateEvidence =
+    gate.evidence && typeof gate.evidence === "object"
+      ? (gate.evidence as Record<string, unknown>)
+      : undefined;
+  if (gateEvidence) {
+    if (typeof gateEvidence.expectedFile === "string" && gateEvidence.expectedFile.trim()) {
+      row.file ??= gateEvidence.expectedFile.trim();
+    }
+    if (typeof gateEvidence.prUrl === "string" && gateEvidence.prUrl.trim()) {
+      row.prUrl ??= gateEvidence.prUrl.trim();
+    }
+  }
+}
+
+function extractIssueMetadataFromEvent(
+  ev: LedgerEvent,
+  row: IssueOutcomeRow,
+  acc: IssueAccumulator
+): void {
+  const lastColon = ev.id.lastIndexOf(":");
+  const parsedAttempt = lastColon !== -1 ? Number.parseInt(ev.id.slice(lastColon + 1), 10) : Number.NaN;
+  const eventAttempt = typeof ev.data?.attempt === "number" ? ev.data.attempt : parsedAttempt;
+  if (Number.isInteger(eventAttempt) && eventAttempt > acc.maxAttempt) {
+    acc.maxAttempt = eventAttempt;
+  }
+  if (ev.type === "fix_started") {
+    acc.fixStartedCount += 1;
+  }
+  if (ev.type === "issue_claimed") {
+    applyClaimedMetadata(ev, row);
+  } else if (ev.type === "agent_handoff") {
+    applyHandoffMetadata(ev, row);
+  } else if (ev.type === "gate_result") {
+    applyGateMetadata(ev, row, acc.gates);
+  } else if (ev.type === "pr_merged" && typeof ev.data?.humanApproved === "boolean") {
+    row.humanApproved = ev.data.humanApproved;
+  }
+  if (
+    (ev.type === "queued_for_human" || ev.type === "issue_rejected") &&
+    typeof ev.data?.rationale === "string" &&
+    ev.data.rationale.trim()
+  ) {
+    row.rationale = ev.data.rationale.trim();
+  }
+}
+
+function enrichFailureEntries(
+  failures: FailureEntry[],
+  issues: Map<string, IssueOutcomeRow>
+): void {
+  for (const failure of failures) {
+    if (!failure.issueKey) {
+      continue;
+    }
+    const row = issues.get(failure.issueKey);
+    if (!row) {
+      continue;
+    }
+    if (row.rule) failure.rule = row.rule;
+    if (row.file) failure.file = row.file;
+    if (row.severity) failure.severity = row.severity;
+    if (row.issueType) failure.issueType = row.issueType;
+    if (row.attempts !== undefined) failure.attempts = row.attempts;
+    if (row.costUsd > 0) failure.costUsd = row.costUsd;
+    if (row.prUrl) failure.prUrl = row.prUrl;
+    if (row.branch) failure.branch = row.branch;
+    if (row.rationale) failure.rationale = row.rationale;
+    if (row.gateOutcomes && row.gateOutcomes.length > 0 && (failure.kind === "rejected" || failure.kind === "rolled_back")) {
+      const failedGates = row.gateOutcomes.filter((g) => g.status === "FAIL");
+      const passedGates = row.gateOutcomes
+        .filter((g) => g.status === "PASS")
+        .map((g) => g.gateId);
+      if (failedGates.length > 0) failure.failedGates = failedGates;
+      if (passedGates.length > 0) failure.passedGates = passedGates;
+    }
+  }
+}
+
 /** Deterministically summarize a shift ledger into structured Morning Report metrics. */
 export function buildReportSummary(rawEvents: readonly LedgerEvent[]): MorningReportSummary {
   const events = dedupeEvents(rawEvents);
@@ -90,6 +385,7 @@ export function buildReportSummary(rawEvents: readonly LedgerEvent[]): MorningRe
   let totalCostUsd = 0;
 
   const issues = new Map<string, IssueOutcomeRow>();
+  const issueAccumulators = new Map<string, IssueAccumulator>();
   const failures: FailureEntry[] = [];
 
   for (const ev of events) {
@@ -149,6 +445,11 @@ export function buildReportSummary(rawEvents: readonly LedgerEvent[]): MorningRe
         debtMinutes: 0,
         costUsd: 0,
       };
+      const acc = issueAccumulators.get(ev.issueKey) ?? {
+        fixStartedCount: 0,
+        maxAttempt: 0,
+        gates: new Map<string, GateOutcomeSummary>(),
+      };
       if (ev.state) {
         row.finalState = ev.state;
       }
@@ -162,6 +463,7 @@ export function buildReportSummary(rawEvents: readonly LedgerEvent[]): MorningRe
       if (ev.evidence?.costUsd) {
         row.costUsd = Number((row.costUsd + ev.evidence.costUsd).toFixed(4));
       }
+      extractIssueMetadataFromEvent(ev, row, acc);
       if (
         ev.type === "queued_for_human" ||
         ev.type === "issue_rejected" ||
@@ -187,8 +489,22 @@ export function buildReportSummary(rawEvents: readonly LedgerEvent[]): MorningRe
         });
       }
       issues.set(ev.issueKey, row);
+      issueAccumulators.set(ev.issueKey, acc);
     }
   }
+
+  for (const [issueKey, row] of issues.entries()) {
+    const acc = issueAccumulators.get(issueKey);
+    if (!acc) continue;
+    const attempts = acc.fixStartedCount > 0 ? acc.fixStartedCount : acc.maxAttempt;
+    if (attempts > 0) {
+      row.attempts = attempts;
+    }
+    if (acc.gates.size > 0) {
+      row.gateOutcomes = [...acc.gates.values()];
+    }
+  }
+  enrichFailureEntries(failures, issues);
 
   const issueList = [...issues.values()];
   const mergedRows = issueList.filter((i) => i.finalState === "MERGED");
@@ -302,6 +618,205 @@ export function buildDeterministicSatelliteNotes(
   };
 }
 
+function stripIssueActionPrefix(text: string, verb: "Queued" | "Rejected", issueKey?: string): string {
+  if (!issueKey) {
+    return text;
+  }
+  const queuedPrefix = `Queued ${issueKey} for human review:`;
+  if (verb === "Queued" && text.startsWith(queuedPrefix)) {
+    return text.slice(queuedPrefix.length).trim();
+  }
+  const rejectedPrefix = `Rejected ${issueKey}:`;
+  if (verb === "Rejected" && text.startsWith(rejectedPrefix)) {
+    return text.slice(rejectedPrefix.length).trim();
+  }
+  return text;
+}
+
+function buildContextBadges(item: {
+  rule?: string;
+  severity?: string;
+  issueType?: string;
+  file?: string;
+  attempts?: number;
+  costUsd?: number;
+}): string[] {
+  const badges: string[] = [];
+  if (item.rule) badges.push(`rule:\`${item.rule}\``);
+  if (item.severity || item.issueType) {
+    badges.push([item.severity, item.issueType].filter(Boolean).join(" "));
+  }
+  if (item.file) badges.push(`file:\`${item.file}\``);
+  if (item.attempts && item.attempts > 0) badges.push(`attempts:${item.attempts}`);
+  if (item.costUsd && item.costUsd > 0) badges.push(`cost:$${item.costUsd.toFixed(2)}`);
+  return badges;
+}
+
+function formatNeedsHumanMarkdown(row: IssueOutcomeRow, shiftId: string): string {
+  const headerLinks = [
+    row.prUrl ? `[PR](${row.prUrl})` : row.branch ? `branch:\`${row.branch}\`` : "No PR",
+    row.sonarUrl ? `[Sonar](${row.sonarUrl})` : null,
+    row.testsBefore && row.testsAfter ? `tests:${row.testsBefore}→${row.testsAfter}` : null,
+    row.debtMinutes > 0 ? `debt:-${row.debtMinutes}m` : null,
+  ].filter(Boolean);
+  const contextBadges = buildContextBadges(row);
+  const header = [
+    `- **${row.issueKey}**`,
+    contextBadges.length > 0 ? `(${contextBadges.join(" | ")})` : null,
+    "—",
+    headerLinks.join(" | "),
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const details: string[] = [];
+  const passedGates = (row.gateOutcomes ?? [])
+    .filter((g) => g.status === "PASS")
+    .map((g) => `\`${g.gateId}\``);
+  if (passedGates.length > 0) {
+    details.push(`  - Passed gates: ${passedGates.join(", ")}`);
+  }
+  const heldReason = sanitizeFailureDetail(
+    stripIssueActionPrefix(row.reason ?? "Requires human review", "Queued", row.issueKey),
+    360
+  );
+  details.push(`  - Why held: ${heldReason}`);
+  if (row.issueTitle) {
+    details.push(`  - Sonar issue: ${sanitizeFailureDetail(row.issueTitle, 200)}`);
+  }
+  if (row.rationale && row.rationale !== heldReason) {
+    details.push(`  - Triage rationale: ${sanitizeFailureDetail(row.rationale, 240)}`);
+  }
+  if (row.prUrl) {
+    details.push(
+      `  - Next step: Review the PR diff, then approve with \`pnpm vegapunk approve --issue ${row.issueKey} --shift-id ${shiftId}\` (or click Approve in Egghead City / Slack).`
+    );
+  }
+  return [header, ...details].join("\n");
+}
+
+function formatFailureMarkdown(f: FailureEntry): string {
+  const metaBadges = buildContextBadges(f);
+  const cleanDetail = sanitizeFailureDetail(
+    stripIssueActionPrefix(f.message, "Rejected", f.issueKey),
+    340
+  );
+  const hasEnrichedContext =
+    metaBadges.length > 0 ||
+    Boolean(f.failedGates?.length) ||
+    Boolean(f.passedGates?.length) ||
+    Boolean(f.prUrl) ||
+    Boolean(f.rationale);
+
+  if (!hasEnrichedContext) {
+    return `- **[${f.kind.toUpperCase()}]** \`${f.ts}\` ${f.issueKey ? `(${f.issueKey}) ` : ""}${cleanDetail} (\`${f.eventId}\`)`;
+  }
+
+  const headParts = [
+    `- **[${f.kind.toUpperCase()}]** \`${f.ts}\``,
+    f.issueKey ? `(${f.issueKey})` : null,
+    metaBadges.length > 0 ? `[${metaBadges.join(" | ")}]` : null,
+    `(\`${f.eventId}\`)`,
+  ].filter(Boolean);
+
+  const subLines: string[] = [];
+  if (f.failedGates?.length || f.passedGates?.length) {
+    const gateParts: string[] = [];
+    if (f.failedGates?.length) {
+      gateParts.push(`failed: ${f.failedGates.map((g) => `\`${g.gateId}\``).join(", ")}`);
+    }
+    if (f.passedGates?.length) {
+      gateParts.push(`passed: ${f.passedGates.map((g) => `\`${g}\``).join(", ")}`);
+    }
+    subLines.push(`  - Gates: ${gateParts.join(" · ")}`);
+  }
+  if (cleanDetail) {
+    subLines.push(`  - Cause: ${cleanDetail}`);
+  }
+  if (f.prUrl || f.branch) {
+    subLines.push(
+      `  - Reference: ${f.prUrl ? `[PR](${f.prUrl})` : ""}${f.prUrl && f.branch ? " · " : ""}${f.branch ? `branch \`${f.branch}\`` : ""}`
+    );
+  }
+  if (f.rationale) {
+    subLines.push(`  - Triage note: ${sanitizeFailureDetail(f.rationale, 240)}`);
+  }
+  return [headParts.join(" "), ...subLines].join("\n");
+}
+
+function formatNeedsHumanHtml(row: IssueOutcomeRow, shiftId: string): string {
+  const badges = buildContextBadges(row).map((b) => `<code>${escapeHtml(b.replaceAll("`", ""))}</code>`);
+  const links: string[] = [];
+  if (row.prUrl) links.push(`<a href="${escapeHtml(row.prUrl)}">PR</a>`);
+  if (row.sonarUrl) links.push(`<a href="${escapeHtml(row.sonarUrl)}">Sonar</a>`);
+  if (row.testsBefore && row.testsAfter) {
+    links.push(`<code>tests:${escapeHtml(row.testsBefore)}→${escapeHtml(row.testsAfter)}</code>`);
+  }
+  if (row.debtMinutes > 0) links.push(`<code>debt:-${row.debtMinutes}m</code>`);
+
+  const passedGates = (row.gateOutcomes ?? [])
+    .filter((g) => g.status === "PASS")
+    .map((g) => `<code>${escapeHtml(g.gateId)}</code>`);
+  const heldReason = sanitizeFailureDetail(
+    stripIssueActionPrefix(row.reason ?? "Requires human review", "Queued", row.issueKey),
+    360
+  );
+  const details: string[] = [];
+  if (passedGates.length > 0) {
+    details.push(`<div class="detail"><strong>Passed gates:</strong> ${passedGates.join(", ")}</div>`);
+  }
+  details.push(`<div class="detail"><strong>Why held:</strong> ${escapeHtml(heldReason)}</div>`);
+  if (row.issueTitle) {
+    details.push(`<div class="detail"><strong>Sonar issue:</strong> ${escapeHtml(sanitizeFailureDetail(row.issueTitle, 200))}</div>`);
+  }
+  if (row.rationale && row.rationale !== heldReason) {
+    details.push(`<div class="detail"><strong>Triage rationale:</strong> ${escapeHtml(sanitizeFailureDetail(row.rationale, 240))}</div>`);
+  }
+  if (row.prUrl) {
+    details.push(
+      `<div class="detail"><strong>Next step:</strong> Review PR diff and run <code>pnpm vegapunk approve --issue ${escapeHtml(row.issueKey)} --shift-id ${escapeHtml(shiftId)}</code></div>`
+    );
+  }
+  const metaHtml = badges.length > 0 ? ` <span class="meta">${badges.join(" · ")}</span>` : "";
+  const linksHtml = links.length > 0 ? ` — ${links.join(" · ")}` : "";
+  return `<li><strong>${escapeHtml(row.issueKey)}</strong>${metaHtml}${linksHtml}${details.join("")}</li>`;
+}
+
+function formatFailureHtml(f: FailureEntry): string {
+  const badges = buildContextBadges(f).map((b) => `<code>${escapeHtml(b.replaceAll("`", ""))}</code>`);
+  const cleanDetail = sanitizeFailureDetail(
+    stripIssueActionPrefix(f.message, "Rejected", f.issueKey),
+    340
+  );
+  const details: string[] = [];
+  if (f.failedGates?.length || f.passedGates?.length) {
+    const parts: string[] = [];
+    if (f.failedGates?.length) {
+      parts.push(`failed: ${f.failedGates.map((g) => `<code>${escapeHtml(g.gateId)}</code>`).join(", ")}`);
+    }
+    if (f.passedGates?.length) {
+      parts.push(`passed: ${f.passedGates.map((g) => `<code>${escapeHtml(g)}</code>`).join(", ")}`);
+    }
+    details.push(`<div class="detail"><strong>Gates:</strong> ${parts.join(" · ")}</div>`);
+  }
+  if (cleanDetail && badges.length + details.length > 0) {
+    details.push(`<div class="detail"><strong>Cause:</strong> ${escapeHtml(cleanDetail)}</div>`);
+  }
+  if (f.prUrl || f.branch) {
+    const refParts: string[] = [];
+    if (f.prUrl) refParts.push(`<a href="${escapeHtml(f.prUrl)}">PR</a>`);
+    if (f.branch) refParts.push(`branch <code>${escapeHtml(f.branch)}</code>`);
+    details.push(`<div class="detail"><strong>Reference:</strong> ${refParts.join(" · ")}</div>`);
+  }
+  if (f.rationale) {
+    details.push(`<div class="detail"><strong>Triage note:</strong> ${escapeHtml(sanitizeFailureDetail(f.rationale, 240))}</div>`);
+  }
+  const issuePart = f.issueKey ? `(${escapeHtml(f.issueKey)}) ` : "";
+  const metaHtml = badges.length > 0 ? `<span class="meta">${badges.join(" · ")}</span> ` : "";
+  const inlineMsg = details.length === 0 ? `${escapeHtml(cleanDetail)} ` : "";
+  return `<li><strong>[${escapeHtml(f.kind.toUpperCase())}]</strong> <code>${escapeHtml(f.ts)}</code> ${issuePart}${metaHtml}${inlineMsg}<code>${escapeHtml(f.eventId)}</code>${details.join("")}</li>`;
+}
+
 /** Generate deterministic Morning Report artifacts (Markdown, HTML, Discord message). */
 export function generateMorningReport(
   rawEvents: readonly LedgerEvent[],
@@ -360,33 +875,32 @@ export function generateMorningReport(
     "## Needs You",
     needsHumanRows.length === 0
       ? "_None — no items awaiting human approval._"
-      : needsHumanRows
-          .map(
-            (i) =>
-              `- **${i.issueKey}**: ${i.prUrl ? `[PR](${i.prUrl})` : "No PR"} — ${i.reason ?? "Requires human review"}`
-          )
-          .join("\n"),
+      : needsHumanRows.map((i) => formatNeedsHumanMarkdown(i, s.shiftId)).join("\n"),
     "",
     "## WHAT WENT WRONG",
     s.failures.length === 0
       ? "_No rejections, rollbacks, or crashes recorded this shift._"
-      : s.failures
-          .map(
-            (f) =>
-              `- **[${f.kind.toUpperCase()}]** \`${f.ts}\` ${f.issueKey ? `(${f.issueKey}) ` : ""}${f.message} (\`${f.eventId}\`)`
-          )
-          .join("\n"),
+      : s.failures.map((f) => formatFailureMarkdown(f)).join("\n"),
     "",
     "## Evidence Badges (Merged Fixes)",
     mergedRows.length === 0
       ? "_No merged fixes in this shift._"
       : mergedRows
           .map((i) => {
+            const approvalBadge =
+              i.humanApproved === true
+                ? "approved:human"
+                : i.humanApproved === false
+                  ? "approved:auto"
+                  : null;
             const badges = [
+              i.rule ? `rule:\`${i.rule}\`` : null,
+              i.file ? `file:\`${i.file}\`` : null,
               i.testsBefore && i.testsAfter ? `tests: ${i.testsBefore}→${i.testsAfter}` : null,
               i.prUrl ? `[PR](${i.prUrl})` : null,
               i.sonarUrl ? `[Sonar](${i.sonarUrl})` : null,
               i.commitSha ? `commit:\`${i.commitSha.slice(0, 7)}\`` : null,
+              approvalBadge,
               `debt:-${i.debtMinutes}m`,
             ].filter(Boolean);
             return `- **${i.issueKey}**: ${badges.join(" | ")}`;
@@ -411,6 +925,8 @@ export function generateMorningReport(
       : mergedRows
           .map((i) => {
             const parts: string[] = [];
+            if (i.rule) parts.push(`<code>rule:${escapeHtml(i.rule)}</code>`);
+            if (i.file) parts.push(`<code>${escapeHtml(i.file)}</code>`);
             if (i.testsBefore && i.testsAfter) {
               parts.push(`<code>tests: ${escapeHtml(i.testsBefore)}→${escapeHtml(i.testsAfter)}</code>`);
             }
@@ -422,6 +938,11 @@ export function generateMorningReport(
             }
             if (i.commitSha) {
               parts.push(`<code>${escapeHtml(i.commitSha.slice(0, 7))}</code>`);
+            }
+            if (i.humanApproved === true) {
+              parts.push(`<code>approved:human</code>`);
+            } else if (i.humanApproved === false) {
+              parts.push(`<code>approved:auto</code>`);
             }
             parts.push(`<code>-${i.debtMinutes}m debt</code>`);
             return `<li><strong>${escapeHtml(i.issueKey)}</strong>: ${parts.join(" · ")}</li>`;
@@ -444,6 +965,9 @@ export function generateMorningReport(
     th, td { border-bottom: 1px solid #1e3a5f; padding: 8px 12px; text-align: left; }
     a { color: #38bdf8; }
     ul { line-height: 1.65; }
+    li { margin-bottom: 8px; }
+    .meta { color: #94a3b8; font-size: 0.92em; }
+    .detail { margin: 4px 0 0 14px; color: #cbd5e1; font-size: 0.94em; }
     code { background: #1e293b; padding: 2px 5px; border-radius: 4px; }
   </style>
 </head>
@@ -465,27 +989,13 @@ export function generateMorningReport(
   <ul>${
     needsHumanRows.length === 0
       ? "<li>None</li>"
-      : needsHumanRows
-          .map(
-            (i) =>
-              `<li><strong>${escapeHtml(i.issueKey)}</strong>: ${
-                i.prUrl ? `<a href="${escapeHtml(i.prUrl)}">PR</a>` : "No PR"
-              } — ${escapeHtml(i.reason ?? "Requires human review")}</li>`
-          )
-          .join("")
+      : needsHumanRows.map((i) => formatNeedsHumanHtml(i, s.shiftId)).join("")
   }</ul>
   <h2>WHAT WENT WRONG</h2>
   <ul>${
     s.failures.length === 0
       ? "<li>No rejections, rollbacks, or crashes recorded.</li>"
-      : s.failures
-          .map(
-            (f) =>
-              `<li><strong>[${escapeHtml(f.kind.toUpperCase())}]</strong> <code>${escapeHtml(f.ts)}</code> ${
-                f.issueKey ? `(${escapeHtml(f.issueKey)}) ` : ""
-              }${escapeHtml(f.message)}</li>`
-          )
-          .join("")
+      : s.failures.map((f) => formatFailureHtml(f)).join("")
   }</ul>
   <h2>Evidence Badges (Merged Fixes)</h2>
   <ul>${mergedHtml}</ul>

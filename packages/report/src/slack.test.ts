@@ -490,4 +490,96 @@ describe("report: Slack chat.postMessage delivery, retries & deduplication", () 
     expect(JSON.stringify(payload)).toContain("SonarQube Baseline Snapshot");
     expect(JSON.stringify(payload)).not.toContain("vegapunk_approve_pr:VP-NO-PR");
   });
+
+  it("includes rule, file, failed gates, and approval mode in Slack Morning Report blocks", () => {
+    const base = loadFixtureEvents();
+    const enriched = [
+      ...base,
+      {
+        v: 1 as const,
+        id: "fake-s01:VP-ENRICH-H:issue_claimed:1",
+        seq: 1200,
+        ts: "2026-12-20T06:00:00Z",
+        shiftId: "fake-s01",
+        agent: "shaka" as const,
+        type: "issue_claimed" as const,
+        issueKey: "VP-ENRICH-H",
+        state: "CLAIMED" as const,
+        message: "Shaka claimed VP-ENRICH-H (MAJOR CODE_SMELL)",
+        data: { rule: "typescript:S1082", file: "src/a.tsx" },
+      },
+      {
+        v: 1 as const,
+        id: "fake-s01:VP-ENRICH-H:queued_for_human:1",
+        seq: 1201,
+        ts: "2026-12-20T06:01:00Z",
+        shiftId: "fake-s01",
+        agent: "lilith" as const,
+        type: "queued_for_human" as const,
+        issueKey: "VP-ENRICH-H",
+        state: "NEEDS_HUMAN" as const,
+        message: "Queued VP-ENRICH-H for human review: adversarial check flagged accessibility",
+        evidence: { prUrl: "https://github.com/srinjoy356/darkreader/pull/301" },
+      },
+      {
+        v: 1 as const,
+        id: "fake-s01:VP-ENRICH-R:issue_claimed:1",
+        seq: 1202,
+        ts: "2026-12-20T06:02:00Z",
+        shiftId: "fake-s01",
+        agent: "shaka" as const,
+        type: "issue_claimed" as const,
+        issueKey: "VP-ENRICH-R",
+        state: "CLAIMED" as const,
+        message: "Shaka claimed VP-ENRICH-R (CRITICAL BUG)",
+        data: { rule: "typescript:S3358", file: "src/b.ts" },
+      },
+      {
+        v: 1 as const,
+        id: "fake-s01:VP-ENRICH-R:gate_result:1",
+        seq: 1203,
+        ts: "2026-12-20T06:03:00Z",
+        shiftId: "fake-s01",
+        agent: "pythagoras" as const,
+        type: "gate_result" as const,
+        issueKey: "VP-ENRICH-R",
+        message: "Gate sonar_pr_gate failed",
+        data: { gate: { gateId: "sonar_pr_gate", status: "FAIL" } },
+      },
+      {
+        v: 1 as const,
+        id: "fake-s01:VP-ENRICH-R:issue_rejected:1",
+        seq: 1204,
+        ts: "2026-12-20T06:04:00Z",
+        shiftId: "fake-s01",
+        agent: "pythagoras" as const,
+        type: "issue_rejected" as const,
+        issueKey: "VP-ENRICH-R",
+        state: "REJECTED" as const,
+        message: "Rejected VP-ENRICH-R: Sonar quality gate ERROR\ntirion: provider retry 1, rate limited",
+      },
+      {
+        v: 1 as const,
+        id: "fake-s01:VP-ENRICH-M:pr_merged:1",
+        seq: 1205,
+        ts: "2026-12-20T06:05:00Z",
+        shiftId: "fake-s01",
+        agent: "lilith" as const,
+        type: "pr_merged" as const,
+        issueKey: "VP-ENRICH-M",
+        state: "MERGED" as const,
+        message: "Human approved merge",
+        evidence: { prUrl: "https://github.com/srinjoy356/darkreader/pull/302", debtMinutes: 10 },
+        data: { humanApproved: true },
+      },
+    ];
+    const rep = generateMorningReport(enriched);
+    const payload = formatMorningReportSlackPayload(rep, { channelId: "C_ENRICH" });
+    const serialized = JSON.stringify(payload);
+    expect(serialized).toContain("rule:`typescript:S1082`");
+    expect(serialized).toContain("file:`src/a.tsx`");
+    expect(serialized).toContain("failed:`sonar_pr_gate`");
+    expect(serialized).toContain("approved:human");
+    expect(serialized).not.toContain("tirion: provider retry");
+  });
 });

@@ -126,6 +126,84 @@ describe("city: extracted screen views", () => {
     expect(confirmAndErrorHtml).toContain("btn_cancel.png");
     expect(confirmAndErrorHtml).toContain("MERGING...");
     expect(confirmAndErrorHtml).toContain("GitHub merge conflict");
+
+    const enrichedReportHtml = renderToStaticMarkup(
+      <ReportScreen
+        events={[
+          ...events,
+          {
+            v: 1 as const,
+            id: "night-ui:VP-UI-R:issue_claimed:1",
+            seq: 1300,
+            ts: "2026-12-21T03:00:00Z",
+            shiftId: "night-ui",
+            agent: "shaka" as const,
+            type: "issue_claimed" as const,
+            issueKey: "VP-UI-R",
+            state: "CLAIMED" as const,
+            message: "Shaka claimed VP-UI-R (MAJOR BUG)",
+            data: { rule: "typescript:S9999", file: "src/ui/bad.ts" },
+          },
+          {
+            v: 1 as const,
+            id: "night-ui:VP-UI-R:gate_result:1",
+            seq: 1301,
+            ts: "2026-12-21T03:01:00Z",
+            shiftId: "night-ui",
+            agent: "pythagoras" as const,
+            type: "gate_result" as const,
+            issueKey: "VP-UI-R",
+            message: "Gate sonar_pr_gate failed",
+            data: { gate: { gateId: "sonar_pr_gate", status: "FAIL" } },
+          },
+          {
+            v: 1 as const,
+            id: "night-ui:VP-UI-R:issue_rejected:1",
+            seq: 1302,
+            ts: "2026-12-21T03:02:00Z",
+            shiftId: "night-ui",
+            agent: "pythagoras" as const,
+            type: "issue_rejected" as const,
+            issueKey: "VP-UI-R",
+            state: "REJECTED" as const,
+            message: "Rejected VP-UI-R: Sonar quality gate failed",
+          },
+          {
+            v: 1 as const,
+            id: "night-ui:VP-UI-M1:pr_merged:1",
+            seq: 1303,
+            ts: "2026-12-21T03:03:00Z",
+            shiftId: "night-ui",
+            agent: "lilith" as const,
+            type: "pr_merged" as const,
+            issueKey: "VP-UI-M1",
+            state: "MERGED" as const,
+            message: "Human approved",
+            data: { humanApproved: true },
+          },
+          {
+            v: 1 as const,
+            id: "night-ui:VP-UI-M2:pr_merged:1",
+            seq: 1304,
+            ts: "2026-12-21T03:04:00Z",
+            shiftId: "night-ui",
+            agent: "edison" as const,
+            type: "pr_merged" as const,
+            issueKey: "VP-UI-M2",
+            state: "MERGED" as const,
+            message: "Auto merged",
+            data: { humanApproved: false },
+          },
+        ]}
+        sonarEvidence={null}
+        satelliteNotes={null}
+      />
+    );
+    expect(enrichedReportHtml).toContain("typescript:S9999");
+    expect(enrichedReportHtml).toContain("src/ui/bad.ts");
+    expect(enrichedReportHtml).toContain("Failed gates: sonar_pr_gate");
+    expect(enrichedReportHtml).toContain("approved: human");
+    expect(enrichedReportHtml).toContain("approved: auto");
   });
 
   it("renders empty-state views cleanly without crashing", () => {

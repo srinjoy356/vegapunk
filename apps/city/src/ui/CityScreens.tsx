@@ -849,6 +849,8 @@ export function ReportScreen({
                     {formatShortTime(f.ts)}
                   </span>
                   {f.issueKey ? <span className="vp-ledger-issue">{f.issueKey}</span> : null}
+                  {f.rule ? <span className="vp-room-tag">{f.rule}</span> : null}
+                  {f.file ? <span className="vp-room-tag">{f.file}</span> : null}
                   <span className="vp-ledger-msg">
                     {isExpanded ? preview.full : preview.summary}
                     {preview.truncated && (
@@ -864,6 +866,11 @@ export function ReportScreen({
                       >
                         {isExpanded ? "HIDE TRACE" : "DETAILS"}
                       </button>
+                    )}
+                    {f.failedGates && f.failedGates.length > 0 && (
+                      <div className="vp-issue-log" style={{ marginTop: 4 }}>
+                        Failed gates: {f.failedGates.map((g) => g.gateId).join(", ")}
+                      </div>
                     )}
                   </span>
                 </div>
@@ -911,6 +918,21 @@ export function ReportScreen({
                     </div>
                   </div>
                 </div>
+                {row.rule || row.file || row.humanApproved !== undefined ? (
+                  <div className="vp-issue-log">
+                    {[
+                      row.rule ? `rule: ${row.rule}` : null,
+                      row.file ? `file: ${row.file}` : null,
+                      row.humanApproved === true
+                        ? "approved: human"
+                        : row.humanApproved === false
+                          ? "approved: auto"
+                          : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                ) : null}
                 {row.reason && <div className="vp-issue-log">{row.reason}</div>}
                 {(row.prUrl || row.sonarUrl || (onApprovePr && !isMerged && row.prUrl)) && (
                   <div className="vp-link-row">

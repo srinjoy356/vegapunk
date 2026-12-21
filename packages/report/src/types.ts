@@ -1,8 +1,21 @@
 import type { IssueState } from "@vegapunk/contract";
 
+export interface GateOutcomeSummary {
+  gateId: string;
+  status: string;
+  reason?: string;
+}
+
 export interface IssueOutcomeRow {
   issueKey: string;
   finalState: IssueState;
+  rule?: string;
+  file?: string;
+  severity?: string;
+  issueType?: string;
+  issueTitle?: string;
+  attempts?: number;
+  humanApproved?: boolean;
   prUrl?: string;
   sonarUrl?: string;
   commitSha?: string;
@@ -12,6 +25,8 @@ export interface IssueOutcomeRow {
   debtMinutes: number;
   costUsd: number;
   reason?: string;
+  rationale?: string;
+  gateOutcomes?: GateOutcomeSummary[];
 }
 
 export interface FailureEntry {
@@ -20,6 +35,17 @@ export interface FailureEntry {
   issueKey?: string;
   eventId: string;
   message: string;
+  rule?: string;
+  file?: string;
+  severity?: string;
+  issueType?: string;
+  attempts?: number;
+  costUsd?: number;
+  prUrl?: string;
+  branch?: string;
+  failedGates?: GateOutcomeSummary[];
+  passedGates?: string[];
+  rationale?: string;
 }
 
 export interface SonarSnapshotMetrics {
