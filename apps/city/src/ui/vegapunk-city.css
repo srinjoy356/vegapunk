@@ -12,8 +12,10 @@
 html,
 body,
 #root {
+  width: 100%;
   height: 100%;
   margin: 0;
+  overflow: hidden;
   background-color: #050811;
   color: #e2e8f0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
@@ -79,8 +81,10 @@ body,
 .vp-shell {
   display: flex;
   flex-direction: column;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
   overflow: hidden;
   background: #050811;
   color: #f1f5f9;
@@ -92,12 +96,20 @@ body,
   justify-content: space-between;
   gap: 8px;
   height: 54px;
+  max-width: 100%;
   flex-shrink: 0;
   padding: 0 10px;
   border-bottom: 3px solid #223047;
   background: #0a1020;
   user-select: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   box-shadow: inset 0 2px 0 0 rgba(255, 255, 255, 0.06), inset 0 -2px 0 0 var(--px-ink);
+}
+
+.vp-header::-webkit-scrollbar {
+  display: none;
 }
 
 .vp-header-left,
@@ -439,46 +451,9 @@ body,
   font-size: 10.5px;
 }
 
-.vp-provider-trigger {
-  cursor: pointer;
-  padding: 2px 7px;
-  gap: 5px;
-  font-family: inherit;
-  transition: transform 100ms steps(2), filter 120ms ease;
-}
-
-.vp-provider-trigger:hover:not(:disabled) {
-  filter: brightness(1.18);
-  transform: translateY(-1px);
-}
-
-.vp-provider-trigger:active:not(:disabled) {
-  transform: translateY(1px);
-}
-
-.vp-provider-trigger:disabled {
+.vp-provider-png-btn:disabled {
   opacity: 0.65;
   cursor: wait;
-}
-
-.vp-provider-dot {
-  width: 7px;
-  height: 7px;
-  flex-shrink: 0;
-  box-shadow: 0 0 6px currentColor;
-}
-
-.vp-provider-label {
-  font-size: 9.5px;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  color: #e2e8f0;
-}
-
-.vp-provider-swap {
-  font-size: 11px;
-  font-weight: 900;
-  color: #94a3b8;
 }
 
 .vp-png-action-link {
@@ -566,7 +541,10 @@ body,
 .vp-body {
   display: flex;
   flex: 1;
+  min-width: 0;
   min-height: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 /* === Left Sidebar === */
@@ -1581,6 +1559,8 @@ body,
 .vp-panel {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
   padding: 10px;
   border-radius: 0;
   border: 2px solid #26354d;
@@ -1702,6 +1682,9 @@ body,
 /* === Bottom Ledger / Replay Dock === */
 .vp-dock {
   flex-shrink: 0;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
   border-top: 3px solid #223047;
   background: #080d1a;
   padding: 9px 14px;
@@ -1814,16 +1797,23 @@ body,
 
 .vp-screen-scroll {
   height: 100%;
+  min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
+.vp-screen-scroll > .vp-panel {
+  flex: 0 0 auto;
+}
+
 .vp-grid-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
   gap: 10px;
+  min-width: 0;
 }
 
 .vp-data-card {
@@ -1968,8 +1958,10 @@ body,
 
 .vp-ledger-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: 7px;
   padding: 6px 10px;
   border-radius: 0;
@@ -2033,10 +2025,29 @@ body,
 }
 
 .vp-ledger-msg {
-  flex: 1;
-  min-width: 180px;
+  flex: 1 1 200px;
+  min-width: 0;
   color: #cbd5e1;
+  overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+.vp-inline-expand-btn {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid #334155;
+  background: #0f172a;
+  color: #7dd3fc;
+  font-family: inherit;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.vp-inline-expand-btn:hover {
+  border-color: #00d9ff;
+  color: #e0f2fe;
 }
 
 .vp-ledger-sim {
@@ -2055,6 +2066,8 @@ body,
 .vp-gate-card {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
   gap: 8px;
   padding: 11px;
   border-radius: 0;
@@ -2071,22 +2084,32 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 6px;
   padding-bottom: 7px;
   border-bottom: 2px solid #172136;
+}
+
+.vp-card-top .vp-png-badge-sm {
+  height: 24px;
+  flex-shrink: 0;
 }
 
 .vp-issue-key {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 7px;
   border: 2px solid var(--px-accent, #38bdf8);
   background: #050811;
   color: #f8fafc;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.03em;
+  overflow-wrap: anywhere;
   box-shadow: 2px 2px 0 var(--px-ink);
 }
 
@@ -2180,6 +2203,71 @@ body,
   background: #102040;
 }
 
+.vp-approve-confirm-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.vp-approve-btn,
+.vp-approve-confirm-btn,
+.vp-approve-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 0;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 var(--px-ink);
+  transition: transform 110ms ease, filter 110ms ease;
+}
+
+.vp-approve-btn {
+  border: 2px solid #fbbf24;
+  background: #1f1707;
+  color: #fde68a;
+}
+
+.vp-approve-confirm-btn {
+  border: 2px solid #34d399;
+  background: #064e3b;
+  color: #d1fae5;
+}
+
+.vp-approve-cancel-btn {
+  border: 2px solid #475569;
+  background: #0f172a;
+  color: #cbd5e1;
+}
+
+.vp-approve-btn:hover:not(:disabled),
+.vp-approve-confirm-btn:hover:not(:disabled),
+.vp-approve-cancel-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.15);
+}
+
+.vp-approve-btn:disabled,
+.vp-approve-confirm-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.vp-approve-err {
+  padding: 5px 7px;
+  border: 1px solid #f43f5e;
+  background: #2b0916;
+  color: #fecdd3;
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+
 .vp-issue-log {
   padding: 6px 8px;
   border: 1px solid #1b273b;
@@ -2188,6 +2276,8 @@ body,
   color: #cbd5e1;
   font-size: 11px;
   line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .vp-metric-hdr {
@@ -2256,6 +2346,8 @@ body,
   color: #cbd5e1;
   font-size: 11px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .vp-gate-footer {
@@ -2376,6 +2468,8 @@ body,
   color: #ddd6fe;
   font-size: 10.5px;
   line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .vp-report-note-card {

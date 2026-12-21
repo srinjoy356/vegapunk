@@ -11,6 +11,7 @@ import {
   countLogsByAgent,
   filterAndReverseLogs,
   formatBuildingLabel,
+  formatIncidentPreview,
   formatProviderBadge,
   formatShortTime,
   issueAccentColor,
@@ -157,5 +158,17 @@ describe("city: cityViewHelpers", () => {
       sublabel: "nemotron-3.5-lightning-30b-a3b",
       accent: "#38bdf8",
     });
+
+    const noisy = formatIncidentPreview(
+      "Rejected AaKUUrP25: fixer_completed: [fallback -> ollama] tool: shell, cd C:\\x\\y tool: read_slice, src/utils/text.ts",
+      120
+    );
+    expect(noisy.truncated).toBe(true);
+    expect(noisy.summary).not.toContain("tool: shell");
+    expect(noisy.full).toContain("tool: shell");
+
+    const cleanShort = formatIncidentPreview("Rejected X1: tests_green failed", 120);
+    expect(cleanShort.truncated).toBe(false);
+    expect(cleanShort.summary).toBe("Rejected X1: tests_green failed");
   });
 });

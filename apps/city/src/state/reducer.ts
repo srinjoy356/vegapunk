@@ -251,6 +251,9 @@ function applyTerminalTransition(
 ): void {
   if (event.type === "pr_merged" || (nextState === "MERGED" && prevState !== "MERGED")) {
     metrics.merged += 1;
+    if (prevState === "NEEDS_HUMAN" && metrics.needsHuman > 0) {
+      metrics.needsHuman -= 1;
+    }
   } else if (
     event.type === "queued_for_human" ||
     (nextState === "NEEDS_HUMAN" && prevState !== "NEEDS_HUMAN")

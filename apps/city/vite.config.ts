@@ -9,6 +9,10 @@ import {
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
+import {
+  createPrApproveMiddleware,
+  createSlackInteractionsMiddleware,
+} from "./src/server/prApprovalMiddleware.js";
 import { createProviderMiddleware } from "./src/server/providerMiddleware.js";
 
 const REPO_ROOT = resolve(__dirname, "../..");
@@ -187,6 +191,12 @@ function attachCityMiddlewares(middlewares: {
   });
 
   middlewares.use("/api/provider", createProviderMiddleware(REPO_ROOT));
+  middlewares.use("/api/pr/approve", (req, res) => {
+    void createPrApproveMiddleware(REPO_ROOT)(req, res);
+  });
+  middlewares.use("/api/slack/interactions", (req, res) => {
+    void createSlackInteractionsMiddleware(REPO_ROOT)(req, res);
+  });
 
   middlewares.use("/api/shift", (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");

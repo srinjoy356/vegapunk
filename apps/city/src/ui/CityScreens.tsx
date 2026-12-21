@@ -10,6 +10,7 @@ import {
   countLogsByAgent,
   filterAndReverseLogs,
   formatBuildingLabel,
+  formatIncidentPreview,
   formatShortTime,
   issueAccentColor,
   ledgerTypeStyle,
@@ -604,13 +605,22 @@ export function ReportScreen({
   events,
   sonarEvidence,
   satelliteNotes,
+  onApprovePr,
 }: {
   events: readonly ContractLedgerEvent[];
   sonarEvidence: SonarBeforeAfterEvidence | null;
   satelliteNotes: Partial<Record<AgentId, string>> | null;
+  onApprovePr?: (params: {
+    issueKey: string;
+    prUrl?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const [copied, setCopied] = useState(false);
   const [expandedSat, setExpandedSat] = useState<Partial<Record<AgentId, boolean>>>({});
+  const [expandedFailures, setExpandedFailures] = useState<Record<string, boolean>>({});
+  const [confirmApproveKey, setConfirmApproveKey] = useState<string | null>(null);
+  const [approvingKey, setApprovingKey] = useState<string | null>(null);
+  const [approveErrors, setApproveErrors] = useState<Record<string, string>>({});
 
   const report = useMemo(
     () =>
@@ -799,32 +809,53 @@ export function ReportScreen({
         {s.failures.length === 0 ? (
           <div className="vp-gate-reason">No crashes, rejections, rollbacks, or budget stops in this slice.</div>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {s.failures.map((f, idx) => (
-              <div
-                key={`${f.eventId}-${idx}`}
-                className="vp-ledger-row"
-                style={{ "--px-border": "#f43f5e" } as CSSProperties}
-              >
-                <span
-                  className="vp-ledger-type"
-                  style={
-                    {
-                      "--px-type-border": "#f43f5e",
-                      "--px-type-bg": "#2b0916",
-                      "--px-type-fg": "#fda4af",
-                    } as CSSProperties
-                  }
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+            {s.failures.map((f, idx) => {
+              const rowKey = `${f.eventId}-${idx}`;
+              const preview = formatIncidentPreview(f.message, 210);
+              const isExpanded = Boolean(expandedFailures[rowKey]);
+              return (
+                <div
+                  key={rowKey}
+                  className="vp-ledger-row vp-report-failure-row"
+                  style={{ "--px-border": "#f43f5e" } as CSSProperties}
                 >
-                  {f.kind}
-                </span>
-                <span className="vp-ledger-time" title={f.ts}>
-                  {formatShortTime(f.ts)}
-                </span>
-                {f.issueKey ? <span className="vp-ledger-issue">{f.issueKey}</span> : null}
-                <span className="vp-ledger-msg">{f.message}</span>
-              </div>
-            ))}
+                  <span
+                    className="vp-ledger-type"
+                    style={
+                      {
+                        "--px-type-border": "#f43f5e",
+                        "--px-type-bg": "#2b0916",
+                        "--px-type-fg": "#fda4af",
+                      } as CSSProperties
+                    }
+                  >
+                    {f.kind}
+                  </span>
+                  <span className="vp-ledger-time" title={f.ts}>
+                    {formatShortTime(f.ts)}
+                  </span>
+                  {f.issueKey ? <span className="vp-ledger-issue">{f.issueKey}</span> : null}
+                  <span className="vp-ledger-msg">
+                    {isExpanded ? preview.full : preview.summary}
+                    {preview.truncated && (
+                      <button
+                        type="button"
+                        className="vp-inline-expand-btn"
+                        onClick={() =>
+                          setExpandedFailures((prev) => ({
+                            ...prev,
+                            [rowKey]: !prev[rowKey],
+                          }))
+                        }
+                      >
+                        {isExpanded ? "HIDE TRACE" : "DETAILS"}
+                      </button>
+                    )}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -868,7 +899,7 @@ export function ReportScreen({
                   </div>
                 </div>
                 {row.reason && <div className="vp-issue-log">{row.reason}</div>}
-                {(row.prUrl || row.sonarUrl) && (
+                {(row.prUrl || row.sonarUrl || (onApprovePr && !isMerged && row.prUrl)) && (
                   <div className="vp-link-row">
                     {row.prUrl && (
                       <a
@@ -894,7 +925,81 @@ export function ReportScreen({
                         <span className="sr-only">SONAR GATE</span>
                       </a>
                     )}
+                    {onApprovePr && !isMerged && row.prUrl && (
+                      confirmApproveKey === row.issueKey ? (
+                        <span className="vp-approve-confirm-wrap">
+                          <button
+                            type="button"
+                            data-testid={`confirm-approve-pr-btn-${row.issueKey}`}
+                            disabled={approvingKey === row.issueKey}
+                            aria-label={`Confirm merge PR for ${row.issueKey}`}
+                            className="vp-png-btn"
+                            onClick={() => {
+                              setApprovingKey(row.issueKey);
+                              setApproveErrors((prev) => {
+                                const next = { ...prev };
+                                delete next[row.issueKey];
+                                return next;
+                              });
+                              void onApprovePr({
+                                issueKey: row.issueKey,
+                                prUrl: row.prUrl,
+                              }).then((res) => {
+                                setApprovingKey(null);
+                                if (res.ok) {
+                                  setConfirmApproveKey(null);
+                                } else {
+                                  setApproveErrors((prev) => ({
+                                    ...prev,
+                                    [row.issueKey]: res.error || "Approval failed",
+                                  }));
+                                }
+                              });
+                            }}
+                          >
+                            <img
+                              src={UI_PNG.btnConfirmMerge}
+                              alt="CONFIRM MERGE"
+                              className="vp-png-btn-sm"
+                              style={{ opacity: approvingKey === row.issueKey ? 0.6 : 1 }}
+                            />
+                            <span className="sr-only">
+                              {approvingKey === row.issueKey ? "MERGING..." : "CONFIRM MERGE"}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={approvingKey === row.issueKey}
+                            aria-label={`Cancel merge for ${row.issueKey}`}
+                            className="vp-png-btn"
+                            onClick={() => setConfirmApproveKey(null)}
+                          >
+                            <img src={UI_PNG.btnCancel} alt="CANCEL" className="vp-png-btn-sm" />
+                            <span className="sr-only">CANCEL</span>
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid={`approve-pr-btn-${row.issueKey}`}
+                          disabled={approvingKey === row.issueKey}
+                          aria-label={`Human approve PR for ${row.issueKey}`}
+                          className="vp-png-btn"
+                          onClick={() => setConfirmApproveKey(row.issueKey)}
+                        >
+                          <img
+                            src={UI_PNG.btnHumanApprovePr}
+                            alt="HUMAN APPROVE PR"
+                            className="vp-png-btn-sm"
+                          />
+                          <span className="sr-only">HUMAN APPROVE PR</span>
+                        </button>
+                      )
+                    )}
                   </div>
+                )}
+                {approveErrors[row.issueKey] && (
+                  <div className="vp-approve-err">{approveErrors[row.issueKey]}</div>
                 )}
               </div>
             );

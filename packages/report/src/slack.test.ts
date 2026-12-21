@@ -129,7 +129,7 @@ describe("report: Slack configuration & formatting", () => {
     expect(serializedLocal).toContain("*Rolled Back:*\\n1");
     expect(serializedLocal).toContain("*Crashes / Retries:*");
     expect(serializedLocal).toContain("93 → 86");
-    expect(serializedLocal).toContain("*WHAT WENT WRONG*");
+    expect(serializedLocal).toContain("*WHAT WENT WRONG (Rejected / Rolled Back / Crashes)*");
     expect(serializedLocal).toContain("*Evidence Badges (Merged Fixes)*");
     expect(serializedLocal).toContain("*Satellite Sign-Off*");
     expect(serializedLocal).toContain("*Shaka:* Prioritized high-impact source fixes cleanly.");
@@ -141,6 +141,35 @@ describe("report: Slack configuration & formatting", () => {
     expect(serializedLocal).toContain("https://github.com/srinjoy356/night-shift-target/pull/");
     expect(serializedLocal).not.toContain("file:///");
     expect(serializedLocal).not.toContain("View Morning Report");
+
+    const actionBlocks = localOnlyPayload.blocks.filter((b) => b.type === "actions");
+    expect(actionBlocks).toHaveLength(1);
+    const approveBtn = actionBlocks[0]?.elements?.[0];
+    expect(
+      approveBtn && typeof approveBtn === "object" && "action_id" in approveBtn
+        ? approveBtn.action_id
+        : ""
+    ).toBe("vegapunk_approve_pr:VP-104");
+    expect(
+      approveBtn &&
+        typeof approveBtn === "object" &&
+        "text" in approveBtn &&
+        typeof approveBtn.text === "object"
+        ? approveBtn.text.text
+        : ""
+    ).toBe("Approve PR #101 (VP-104)");
+    expect(
+      JSON.parse(
+        approveBtn && typeof approveBtn === "object" && "value" in approveBtn
+          ? approveBtn.value
+          : "{}"
+      )
+    ).toEqual({
+      shiftId: "fake-s01",
+      issueKey: "VP-104",
+      prUrl: "https://github.com/srinjoy356/night-shift-target/pull/101",
+      prNumber: 101,
+    });
 
     const withHttpUrl = formatMorningReportSlackPayload(report, {
       channelId: "C_TEST",
@@ -372,5 +401,33 @@ describe("report: Slack chat.postMessage delivery, retries & deduplication", () 
       expect((err as SlackDeliveryError).slackError).toBe("channel_not_found");
     }
     expect(channelCalls).toBe(1);
+  });
+
+  it("strips noisy tool traces in WHAT WENT WRONG inside the Morning Report Slack payload", () => {
+    const events = loadFixtureEvents();
+    const baseEvents = [
+      ...events,
+      {
+        v: 1 as const,
+        id: "fake-s01:VP-NOISY:issue_rejected:1",
+        seq: 999,
+        ts: "2026-12-20T05:00:00Z",
+        shiftId: "fake-s01",
+        agent: "pythagoras" as const,
+        type: "issue_rejected" as const,
+        issueKey: "VP-NOISY",
+        state: "REJECTED" as const,
+        message:
+          "Rejected VP-NOISY: fixer_completed failed tool: shell, cd /wt && git diff tool: read_slice, src/x.ts",
+      },
+    ];
+    const rep = generateMorningReport(baseEvents);
+    const payload = formatMorningReportSlackPayload(rep, { channelId: "C_REPORT" });
+    const serialized = JSON.stringify(payload);
+    expect(serialized).toContain("*WHAT WENT WRONG (Rejected / Rolled Back / Crashes)*");
+    expect(serialized).toContain("VP-NOISY");
+    expect(serialized).not.toContain("git diff tool: read_slice");
+    expect(serialized).toContain("\"action_id\":\"vegapunk_approve_pr:VP-104\"");
+    expect(serialized).not.toContain("vegapunk_approve_pr:VP-NOISY");
   });
 });

@@ -72,6 +72,42 @@ describe("city: extracted screen views", () => {
     expect(reportHtml).toContain("SONARQUBE BEFORE / AFTER");
     expect(reportHtml).toContain("SATELLITE SIGN-OFF");
     expect(reportHtml).toContain("Triaged clean candidates.");
+
+    const noisyFailureEvents = [
+      ...events,
+      {
+        v: 1 as const,
+        id: "ev-noisy-fail",
+        seq: 999,
+        ts: "2026-12-21T02:00:00Z",
+        shiftId: "night-test",
+        subject: "VP-NOISY",
+        agent: "pythagoras" as const,
+        type: "issue_rejected" as const,
+        issueKey: "VP-NOISY",
+        state: "REJECTED" as const,
+        message:
+          "Rejected VP-NOISY: fixer_completed: failed in editor tool: shell, cd C:\\wt\\src && git diff tool: read_slice, src/a.ts " +
+          "extra_trace ".repeat(20),
+      },
+    ];
+    const noisyReportHtml = renderToStaticMarkup(
+      <ReportScreen events={noisyFailureEvents} sonarEvidence={null} satelliteNotes={null} />
+    );
+    expect(noisyReportHtml).toContain("DETAILS");
+    expect(noisyReportHtml).not.toContain("git diff tool: read_slice");
+
+    const interactiveReportHtml = renderToStaticMarkup(
+      <ReportScreen
+        events={events}
+        sonarEvidence={null}
+        satelliteNotes={null}
+        onApprovePr={async () => ({ ok: true })}
+      />
+    );
+    expect(interactiveReportHtml).toContain("approve-pr-btn-VP-104");
+    expect(interactiveReportHtml).toContain("btn_human_approve_pr.png");
+    expect(interactiveReportHtml).toContain("HUMAN APPROVE PR");
   });
 
   it("renders empty-state views cleanly without crashing", () => {

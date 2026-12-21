@@ -41,6 +41,9 @@ export interface FixerResult {
   inputTokens?: number;
   outputTokens?: number;
   vortexPhase?: string;
+  providerProfile?: string;
+  model?: string;
+  usedFallback?: boolean;
 }
 
 export interface FixerPort extends FakeTagged {

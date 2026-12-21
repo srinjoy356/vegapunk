@@ -28,8 +28,21 @@ export type SlackErrorKind =
   | "parse_error"
   | "api_error";
 
+export interface SlackActionButton {
+  type: "button";
+  action_id: string;
+  text: {
+    type: "plain_text";
+    text: string;
+    emoji?: boolean;
+  };
+  style?: "primary" | "danger";
+  value: string;
+}
+
 export interface SlackTextBlock {
-  type: "header" | "section" | "context" | "divider";
+  type: "header" | "section" | "context" | "divider" | "actions";
+  block_id?: string;
   text?: {
     type: "plain_text" | "mrkdwn";
     text: string;
@@ -39,10 +52,13 @@ export interface SlackTextBlock {
     type: "mrkdwn";
     text: string;
   }>;
-  elements?: Array<{
-    type: "mrkdwn" | "plain_text";
-    text: string;
-  }>;
+  elements?: Array<
+    | {
+        type: "mrkdwn" | "plain_text";
+        text: string;
+      }
+    | SlackActionButton
+  >;
 }
 
 export interface SlackPostMessagePayload {
@@ -274,6 +290,33 @@ function normalizeHttpUrl(raw: string | undefined): string | undefined {
   }
 }
 
+function extractPrNumberFromUrl(prUrl: string | undefined): number | undefined {
+  if (!prUrl?.trim()) {
+    return undefined;
+  }
+  const match = /\/pull\/(\d+)(?:[/?#]|$)/.exec(prUrl.trim());
+  if (!match?.[1]) {
+    return undefined;
+  }
+  const num = Number.parseInt(match[1], 10);
+  return Number.isInteger(num) && num > 0 ? num : undefined;
+}
+
+function truncateButtonLabel(text: string, maxChars = 75): string {
+  if (text.length <= maxChars) {
+    return text;
+  }
+  return `${text.slice(0, Math.max(0, maxChars - 1))}…`;
+}
+
+function cleanFailureReasonForSlack(raw: string): string {
+  const singleLine = raw.replace(/\s+/g, " ").trim();
+  const toolIdx = singleLine.search(/\btool:\s*(shell|read_slice|apply_patch|diff_context|grep)\b/i);
+  const clipped =
+    toolIdx > 24 ? `${singleLine.slice(0, toolIdx).replace(/[,:;-\s]+$/, "")} …` : singleLine;
+  return truncateText(clipped, 260);
+}
+
 function formatBoundedListSection(
   heading: string,
   items: readonly string[],
@@ -437,11 +480,42 @@ export function formatMorningReportSlackPayload(
     blocks.push(needsHumanBlock);
   }
 
+  const approvalButtons: SlackActionButton[] = [];
+  for (const row of needsHumanRows) {
+    const prNumber = extractPrNumberFromUrl(row.prUrl);
+    if (!row.prUrl || !prNumber) {
+      continue;
+    }
+    approvalButtons.push({
+      type: "button",
+      action_id: `vegapunk_approve_pr:${row.issueKey}`.slice(0, 255),
+      style: "primary",
+      text: {
+        type: "plain_text",
+        text: truncateButtonLabel(`Approve PR #${prNumber} (${row.issueKey})`, 75),
+        emoji: true,
+      },
+      value: JSON.stringify({
+        shiftId: s.shiftId,
+        issueKey: row.issueKey,
+        prUrl: row.prUrl,
+        prNumber,
+      }),
+    });
+  }
+  for (let i = 0; i < approvalButtons.length && blocks.length < MAX_SLACK_BLOCKS; i += 5) {
+    blocks.push({
+      type: "actions",
+      block_id: `vegapunk_needs_human_actions_${Math.floor(i / 5) + 1}`,
+      elements: approvalButtons.slice(i, i + 5),
+    });
+  }
+
   const failureBlock = formatBoundedListSection(
-    "*WHAT WENT WRONG*",
+    "*WHAT WENT WRONG (Rejected / Rolled Back / Crashes)*",
     s.failures.map(
       (f) =>
-        `• *[${escapeMrkdwn(f.kind.toUpperCase())}]* \`${escapeMrkdwn(f.ts)}\` ${f.issueKey ? `(${escapeMrkdwn(f.issueKey)}) ` : ""}${escapeMrkdwn(f.message)} (\`${escapeMrkdwn(f.eventId)}\`)`
+        `• *[${escapeMrkdwn(f.kind.toUpperCase())}]* \`${escapeMrkdwn(f.ts)}\` ${f.issueKey ? `(${escapeMrkdwn(f.issueKey)}) ` : ""}${escapeMrkdwn(cleanFailureReasonForSlack(f.message))} (\`${escapeMrkdwn(f.eventId)}\`)`
     ),
     "_No rejections, rollbacks, or crashes recorded this shift._"
   );
@@ -509,6 +583,53 @@ export function formatMorningReportSlackPayload(
     unfurl_links: false,
     unfurl_media: false,
   };
+}
+
+async function postSlackWithRetry(params: {
+  config: SlackEnabledConfig;
+  payload: SlackPostMessagePayload;
+  fetchImpl?: SlackFetchLike;
+  sleep?: (ms: number) => Promise<void>;
+  maxRetryDelayMs?: number;
+}): Promise<{ channel: string; ts: string; attempts: number }> {
+  const fetchImpl = params.fetchImpl ?? globalThis.fetch;
+  const sleep =
+    params.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const maxRetries = Math.max(0, params.config.maxRetries);
+  const maxRetryDelayMs = params.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
+
+  let lastError: SlackDeliveryError | undefined;
+  for (let attempt = 1; attempt <= maxRetries + 1; attempt += 1) {
+    try {
+      const sent = await sendSlackPostMessageOnce({
+        config: params.config,
+        payload: params.payload,
+        fetchImpl,
+      });
+      return { ...sent, attempts: attempt };
+    } catch (err) {
+      const slackErr =
+        err instanceof SlackDeliveryError
+          ? err
+          : new SlackDeliveryError({
+              kind: "network_error",
+              message: err instanceof Error ? err.message : String(err),
+              retryable: false,
+              secrets: [params.config.token],
+            });
+      lastError = slackErr;
+      if (!slackErr.retryable || attempt > maxRetries) {
+        throw slackErr;
+      }
+      const backoffMs =
+        slackErr.retryAfterSeconds !== undefined
+          ? Math.min(maxRetryDelayMs, Math.max(1, slackErr.retryAfterSeconds * 1_000))
+          : Math.min(maxRetryDelayMs, 250 * 2 ** (attempt - 1));
+      await sleep(backoffMs);
+    }
+  }
+
+  throw lastError!;
 }
 
 /** Creates an in-memory receipt store for deduplicating deliveries within a process. */
@@ -748,59 +869,28 @@ export async function publishMorningReportToSlack(
     channelId: options.config.channelId,
     reportUrl: options.reportUrl,
   });
-
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const sleep =
-    options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = options.now ?? (() => new Date());
-  const maxRetries = Math.max(0, options.config.maxRetries);
-  const maxRetryDelayMs = options.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS;
-
-  let lastError: SlackDeliveryError | undefined;
-  for (let attempt = 1; attempt <= maxRetries + 1; attempt += 1) {
-    try {
-      const sent = await sendSlackPostMessageOnce({
-        config: options.config,
-        payload,
-        fetchImpl,
-      });
-      if (options.receiptStore) {
-        options.receiptStore.write({
-          v: 1,
-          shiftId,
-          channel: sent.channel,
-          ts: sent.ts,
-          deliveredAt: now().toISOString(),
-        });
-      }
-      return {
-        status: "sent",
-        shiftId,
-        channel: sent.channel,
-        ts: sent.ts,
-        attempts: attempt,
-      };
-    } catch (err) {
-      const slackErr =
-        err instanceof SlackDeliveryError
-          ? err
-          : new SlackDeliveryError({
-              kind: "network_error",
-              message: err instanceof Error ? err.message : String(err),
-              retryable: false,
-              secrets: [options.config.token],
-            });
-      lastError = slackErr;
-      if (!slackErr.retryable || attempt > maxRetries) {
-        throw slackErr;
-      }
-      const backoffMs =
-        slackErr.retryAfterSeconds !== undefined
-          ? Math.min(maxRetryDelayMs, Math.max(1, slackErr.retryAfterSeconds * 1_000))
-          : Math.min(maxRetryDelayMs, 250 * 2 ** (attempt - 1));
-      await sleep(backoffMs);
-    }
+  const sent = await postSlackWithRetry({
+    config: options.config,
+    payload,
+    fetchImpl: options.fetchImpl,
+    sleep: options.sleep,
+    maxRetryDelayMs: options.maxRetryDelayMs,
+  });
+  if (options.receiptStore) {
+    options.receiptStore.write({
+      v: 1,
+      shiftId,
+      channel: sent.channel,
+      ts: sent.ts,
+      deliveredAt: now().toISOString(),
+    });
   }
-
-  throw lastError!;
+  return {
+    status: "sent",
+    shiftId,
+    channel: sent.channel,
+    ts: sent.ts,
+    attempts: sent.attempts,
+  };
 }

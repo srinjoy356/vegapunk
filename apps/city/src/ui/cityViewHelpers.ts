@@ -194,6 +194,26 @@ export function cleanSatNoteText(raw: string): string {
     .trim();
 }
 
+/** Strips noisy Tirion tool-trace walls & local worktree paths for compact Morning Newspaper rows. */
+export function formatIncidentPreview(
+  raw: string,
+  maxLen = 220
+): { summary: string; full: string; truncated: boolean } {
+  const full = cleanSatNoteText(raw);
+  const firstToolIdx = full.search(/\btool:\s*(shell|read_slice|apply_patch|diff_context|grep)\b/i);
+  const stripped = (
+    firstToolIdx > 24
+      ? full.slice(0, firstToolIdx).replace(/[,:;-\s]+$/, "")
+      : full
+  ).replace(/\.vegapunk\\wt\\[^\s]+\\/g, "");
+  if (stripped.length <= maxLen && stripped.length === full.length) {
+    return { summary: stripped, full, truncated: false };
+  }
+  const clipped =
+    stripped.length > maxLen ? `${stripped.slice(0, maxLen - 1).trimEnd()}…` : `${stripped} …`;
+  return { summary: clipped, full, truncated: true };
+}
+
 export function countLogsByAgent<T extends { agent: string }>(logs: readonly T[]): Record<string, number> {
   const map: Record<string, number> = { all: logs.length };
   for (const l of logs) {
@@ -231,7 +251,7 @@ export function buildReportSatelliteCards(
     const latest = agentEvents[agentEvents.length - 1];
     const fromReport = satelliteNotes?.[id];
     const rawFallback = latest?.message ?? latest?.type ?? "activity";
-    const cleanedFallback = cleanSatNoteText(rawFallback);
+    const cleanedFallback = formatIncidentPreview(rawFallback, 240).summary;
     const text = fromReport
       ? cleanSatNoteText(fromReport)
       : agentEvents.length === 0

@@ -223,4 +223,44 @@ describe("city: pure ledger reducer", () => {
     expect(state.drones["VP-1"]?.rationale).toContain("red-team gates passed");
     expect(state.drones["VP-1"]?.testsBefore).toBe("2676/2676");
   });
+
+  it("decrements needsHuman and increments merged when a NEEDS_HUMAN PR is approved and merged", () => {
+    const events: LedgerEvent[] = [
+      {
+        v: 1,
+        id: "s4:VP-9:queued:1",
+        seq: 1,
+        ts: "2026-12-21T01:00:00Z",
+        shiftId: "s4",
+        agent: "shaka",
+        type: "queued_for_human",
+        issueKey: "VP-9",
+        state: "NEEDS_HUMAN",
+        message: "Queued VP-9 for human review",
+        evidence: { prUrl: "https://github.com/srinjoy356/darkreader/pull/9" },
+      },
+      {
+        v: 1,
+        id: "s4:VP-9:merged:2",
+        seq: 2,
+        ts: "2026-12-21T02:00:00Z",
+        shiftId: "s4",
+        agent: "shaka",
+        type: "pr_merged",
+        issueKey: "VP-9",
+        state: "MERGED",
+        message: "Human approved and merged PR #9 for VP-9",
+        evidence: { prUrl: "https://github.com/srinjoy356/darkreader/pull/9", debtMinutes: 15 },
+      },
+    ];
+    const afterQueued = reduceLedgerEvent(createInitialCityState(), events[0]!);
+    expect(afterQueued.metrics.needsHuman).toBe(1);
+    expect(afterQueued.metrics.merged).toBe(0);
+
+    const afterMerged = foldLedger(events);
+    expect(afterMerged.metrics.needsHuman).toBe(0);
+    expect(afterMerged.metrics.merged).toBe(1);
+    expect(afterMerged.metrics.debtMinutesBurned).toBe(15);
+    expect(afterMerged.drones["VP-9"]?.state).toBe("MERGED");
+  });
 });
