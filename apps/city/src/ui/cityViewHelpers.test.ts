@@ -22,6 +22,8 @@ import {
   parseJsonlEvents,
   parseProviderState,
   parseStaticReplayManifest,
+  resolveShiftSelectStreamMode,
+  computeFloatingMenuPosition,
   sanitizeShiftId,
   toUiEvent,
 } from "./cityViewHelpers.js";
@@ -222,5 +224,25 @@ describe("city: cityViewHelpers", () => {
     });
     expect(confirm).toBe("VP-2");
     expect(errors["VP-2"]).toBe("Conflict 409");
+  });
+
+  it("resolves shift stream mode for server vs static deployments and clamps floating menu coordinates", () => {
+    expect(resolveShiftSelectStreamMode("runs", false)).toBe("file");
+    expect(resolveShiftSelectStreamMode("fixtures", false)).toBe("file");
+    expect(resolveShiftSelectStreamMode("runs", true)).toBe("live");
+    expect(resolveShiftSelectStreamMode("fixtures", true)).toBe("replay");
+
+    expect(computeFloatingMenuPosition({ left: 180, bottom: 42 }, 276, 1280)).toEqual({
+      top: 48,
+      left: 180,
+    });
+    expect(computeFloatingMenuPosition({ left: 1120, bottom: 42 }, 276, 1280)).toEqual({
+      top: 48,
+      left: 996,
+    });
+    expect(computeFloatingMenuPosition({ left: -20, bottom: 0 }, 276, 200)).toEqual({
+      top: 8,
+      left: 8,
+    });
   });
 });

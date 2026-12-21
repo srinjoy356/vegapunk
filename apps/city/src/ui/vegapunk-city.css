@@ -91,6 +91,8 @@ body,
 }
 
 .vp-header {
+  position: relative;
+  z-index: 60;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1902,6 +1904,7 @@ body,
 
 .vp-agent-menu {
   position: absolute;
+  z-index: 250;
   top: calc(100% + 6px);
   right: 0;
   width: 240px;
