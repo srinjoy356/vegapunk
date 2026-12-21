@@ -8,6 +8,7 @@ import type { AgentId } from "./city-types.js";
 import {
   buildReportSatelliteCards,
   countLogsByAgent,
+  executeReportPrApproval,
   filterAndReverseLogs,
   formatBuildingLabel,
   formatIncidentPreview,
@@ -606,6 +607,10 @@ export function ReportScreen({
   sonarEvidence,
   satelliteNotes,
   onApprovePr,
+  initialExpandedFailures = {},
+  initialConfirmApproveKey = null,
+  initialApprovingKey = null,
+  initialApproveErrors = {},
 }: {
   events: readonly ContractLedgerEvent[];
   sonarEvidence: SonarBeforeAfterEvidence | null;
@@ -614,13 +619,21 @@ export function ReportScreen({
     issueKey: string;
     prUrl?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
+  initialExpandedFailures?: Record<string, boolean>;
+  initialConfirmApproveKey?: string | null;
+  initialApprovingKey?: string | null;
+  initialApproveErrors?: Record<string, string>;
 }) {
   const [copied, setCopied] = useState(false);
   const [expandedSat, setExpandedSat] = useState<Partial<Record<AgentId, boolean>>>({});
-  const [expandedFailures, setExpandedFailures] = useState<Record<string, boolean>>({});
-  const [confirmApproveKey, setConfirmApproveKey] = useState<string | null>(null);
-  const [approvingKey, setApprovingKey] = useState<string | null>(null);
-  const [approveErrors, setApproveErrors] = useState<Record<string, string>>({});
+  const [expandedFailures, setExpandedFailures] =
+    useState<Record<string, boolean>>(initialExpandedFailures);
+  const [confirmApproveKey, setConfirmApproveKey] = useState<string | null>(
+    initialConfirmApproveKey
+  );
+  const [approvingKey, setApprovingKey] = useState<string | null>(initialApprovingKey);
+  const [approveErrors, setApproveErrors] =
+    useState<Record<string, string>>(initialApproveErrors);
 
   const report = useMemo(
     () =>
@@ -934,28 +947,16 @@ export function ReportScreen({
                             disabled={approvingKey === row.issueKey}
                             aria-label={`Confirm merge PR for ${row.issueKey}`}
                             className="vp-png-btn"
-                            onClick={() => {
-                              setApprovingKey(row.issueKey);
-                              setApproveErrors((prev) => {
-                                const next = { ...prev };
-                                delete next[row.issueKey];
-                                return next;
-                              });
-                              void onApprovePr({
+                            onClick={() =>
+                              void executeReportPrApproval({
                                 issueKey: row.issueKey,
                                 prUrl: row.prUrl,
-                              }).then((res) => {
-                                setApprovingKey(null);
-                                if (res.ok) {
-                                  setConfirmApproveKey(null);
-                                } else {
-                                  setApproveErrors((prev) => ({
-                                    ...prev,
-                                    [row.issueKey]: res.error || "Approval failed",
-                                  }));
-                                }
-                              });
-                            }}
+                                onApprovePr,
+                                setApprovingKey,
+                                setConfirmApproveKey,
+                                setApproveErrors,
+                              })
+                            }
                           >
                             <img
                               src={UI_PNG.btnConfirmMerge}

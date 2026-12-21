@@ -61,6 +61,14 @@ function parseEnvFile(repoRoot: string): Record<string, string> {
   return kv;
 }
 
+function stripTrailingSlashes(raw: string): string {
+  let out = raw;
+  while (out.endsWith("/")) {
+    out = out.slice(0, -1);
+  }
+  return out;
+}
+
 export function sanitizeSingleSegment(raw: string | undefined): string {
   if (!raw) return "";
   return raw.replace(/[^a-zA-Z0-9._-]/g, "");
@@ -110,7 +118,7 @@ export function readTargetGitHubConfig(repoRoot: string): TargetRepoEnvConfig | 
     owner: parsedRepo.owner,
     repo: parsedRepo.repo,
     defaultBranch: (env.TARGET_DEFAULT_BRANCH || "main").trim(),
-    apiBaseUrl: (env.GITHUB_API_BASE_URL || "https://api.github.com").replace(/\/+$/, ""),
+    apiBaseUrl: stripTrailingSlashes(env.GITHUB_API_BASE_URL || "https://api.github.com"),
     sonarProjectKey: env.TARGET_SONAR_KEY?.trim() || undefined,
   };
 }

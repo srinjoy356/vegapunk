@@ -8,7 +8,9 @@ import {
   buildStaticShiftLedgerUrl,
   buildStaticShiftMetaUrl,
   cleanSatNoteText,
+  clearIssueError,
   countLogsByAgent,
+  executeReportPrApproval,
   filterAndReverseLogs,
   formatBuildingLabel,
   formatIncidentPreview,
@@ -170,5 +172,55 @@ describe("city: cityViewHelpers", () => {
     const cleanShort = formatIncidentPreview("Rejected X1: tests_green failed", 120);
     expect(cleanShort.truncated).toBe(false);
     expect(cleanShort.summary).toBe("Rejected X1: tests_green failed");
+
+    const trimmedSep = formatIncidentPreview(
+      "Rejected X2: fixer_completed:, ; - tool: shell, cd C:\\x",
+      200
+    );
+    expect(trimmedSep.summary).toBe("Rejected X2: fixer_completed …");
+    expect(trimmedSep.truncated).toBe(true);
+  });
+
+  it("handles Morning Newspaper PR approval state updates cleanly", async () => {
+    expect(clearIssueError({ A: "err" }, "B")).toEqual({ A: "err" });
+    expect(clearIssueError({ A: "err", B: "x" }, "A")).toEqual({ B: "x" });
+
+    let approving: string | null = null;
+    let confirm: string | null = "VP-1";
+    let errors: Record<string, string> = { "VP-1": "old error" };
+    await executeReportPrApproval({
+      issueKey: "VP-1",
+      prUrl: "https://github.com/srinjoy356/darkreader/pull/1",
+      onApprovePr: async () => ({ ok: true }),
+      setApprovingKey: (v) => {
+        approving = v;
+      },
+      setConfirmApproveKey: (v) => {
+        confirm = v;
+      },
+      setApproveErrors: (up) => {
+        errors = up(errors);
+      },
+    });
+    expect(approving).toBeNull();
+    expect(confirm).toBeNull();
+    expect(errors).toEqual({});
+
+    confirm = "VP-2";
+    await executeReportPrApproval({
+      issueKey: "VP-2",
+      onApprovePr: async () => ({ ok: false, error: "Conflict 409" }),
+      setApprovingKey: (v) => {
+        approving = v;
+      },
+      setConfirmApproveKey: (v) => {
+        confirm = v;
+      },
+      setApproveErrors: (up) => {
+        errors = up(errors);
+      },
+    });
+    expect(confirm).toBe("VP-2");
+    expect(errors["VP-2"]).toBe("Conflict 409");
   });
 });

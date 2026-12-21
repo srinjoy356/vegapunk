@@ -108,6 +108,24 @@ describe("city: extracted screen views", () => {
     expect(interactiveReportHtml).toContain("approve-pr-btn-VP-104");
     expect(interactiveReportHtml).toContain("btn_human_approve_pr.png");
     expect(interactiveReportHtml).toContain("HUMAN APPROVE PR");
+
+    const confirmAndErrorHtml = renderToStaticMarkup(
+      <ReportScreen
+        events={noisyFailureEvents}
+        sonarEvidence={null}
+        satelliteNotes={null}
+        onApprovePr={async () => ({ ok: true })}
+        initialExpandedFailures={{ [`${noisyFailureEvents[noisyFailureEvents.length - 1]?.id}-${0}`]: true }}
+        initialConfirmApproveKey="VP-104"
+        initialApprovingKey="VP-104"
+        initialApproveErrors={{ "VP-104": "GitHub merge conflict" }}
+      />
+    );
+    expect(confirmAndErrorHtml).toContain("confirm-approve-pr-btn-VP-104");
+    expect(confirmAndErrorHtml).toContain("btn_confirm_merge.png");
+    expect(confirmAndErrorHtml).toContain("btn_cancel.png");
+    expect(confirmAndErrorHtml).toContain("MERGING...");
+    expect(confirmAndErrorHtml).toContain("GitHub merge conflict");
   });
 
   it("renders empty-state views cleanly without crashing", () => {

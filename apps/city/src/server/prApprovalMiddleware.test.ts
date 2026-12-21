@@ -11,6 +11,8 @@ import {
   createSlackInteractionsMiddleware,
   parseGitHubOwnerRepo,
   parseGitHubPrUrl,
+  readTargetGitHubConfig,
+  sanitizeSingleSegment,
   verifySlackSignature,
 } from "./prApprovalMiddleware.js";
 
@@ -321,5 +323,201 @@ describe("city: prApprovalMiddleware & Slack interactions", () => {
     expect(ledgerLines[1]?.type).toBe("pr_merged");
     expect(ledgerLines[1]?.data?.approvedVia).toBe("slack");
     expect(ledgerLines[1]?.data?.slackUser).toBe("sourjya");
+  });
+
+  it("covers validation, .env.example fallback, alreadyMerged, closed/conflict PRs, and Slack error edges", async () => {
+    expect(sanitizeSingleSegment(undefined)).toBe("");
+    expect(sanitizeSingleSegment("../bad/dir")).toBe("..baddir");
+    expect(parseGitHubOwnerRepo("not-a-repo")).toBeNull();
+    expect(parseGitHubPrUrl("not-a-url")).toBeNull();
+    expect(parseGitHubPrUrl("http://github.com/a/b/pull/1")).toBeNull();
+    expect(parseGitHubPrUrl("https://gitlab.com/a/b/pull/1")).toBeNull();
+    expect(parseGitHubPrUrl("https://github.com/a/b/issues/1")).toBeNull();
+
+    const emptyDir = makeTempDir("vp-empty-");
+    const prevGhTok = process.env.TARGET_GITHUB_TOKEN;
+    const prevLegacyTok = process.env.GITHUB_TOKEN;
+    const prevRepoUrl = process.env.TARGET_REPO_URL;
+    const prevSlackSecret = process.env.SLACK_SIGNING_SECRET;
+    delete process.env.TARGET_GITHUB_TOKEN;
+    delete process.env.GITHUB_TOKEN;
+    delete process.env.TARGET_REPO_URL;
+    delete process.env.SLACK_SIGNING_SECRET;
+
+    try {
+      expect(readTargetGitHubConfig(emptyDir)).toBeNull();
+      const missingEnv = await approveAndMergePullRequest(emptyDir, { issueKey: "VP-1", prNumber: 1 });
+      expect(missingEnv.status).toBe(500);
+
+      writeFileSync(
+        join(emptyDir, ".env.example"),
+        [
+          "# comment",
+          'TARGET_GITHUB_TOKEN="ghp_example_tok"',
+          "TARGET_REPO_URL='https://github.com/srinjoy356/darkreader'",
+          "GITHUB_API_BASE_URL=https://api.github.com///",
+          "TARGET_SONAR_KEY=srinjoy356_darkreader",
+          "",
+        ].join("\n"),
+        "utf8"
+      );
+      const cfgFromExample = readTargetGitHubConfig(emptyDir);
+      expect(cfgFromExample?.apiBaseUrl).toBe("https://api.github.com");
+
+      expect((await approveAndMergePullRequest(emptyDir, { issueKey: "  " })).status).toBe(400);
+      expect((await approveAndMergePullRequest(emptyDir, { issueKey: "VP-1", prUrl: "bad" })).status).toBe(400);
+      expect((await approveAndMergePullRequest(emptyDir, { issueKey: "VP-1" })).status).toBe(400);
+
+      mkdirSync(join(emptyDir, "runs", "s-edge"), { recursive: true });
+      mkdirSync(join(emptyDir, ".vegapunk", "s-edge", "checkpoints"), { recursive: true });
+      writeFileSync(join(emptyDir, ".vegapunk", "s-edge", "checkpoints", "VP-ALREADY.json"), "{badjson", "utf8");
+      writeFileSync(
+        join(emptyDir, "runs", "s-edge", "ledger.jsonl"),
+        [
+          "not-json-torn-line",
+          JSON.stringify({
+            v: 1,
+            id: "s-edge:VP-ALREADY:queued:1",
+            seq: 3,
+            ts: "2026-12-21T01:00:00Z",
+            shiftId: "s-edge",
+            agent: "shaka",
+            type: "queued_for_human",
+            issueKey: "VP-ALREADY",
+            state: "NEEDS_HUMAN",
+            message: "Queued",
+            evidence: {
+              branch: "vegapunk/VP-ALREADY",
+              commitSha: "abc999",
+              sonarUrl: "https://sonarcloud.io/summary/new_code?id=s&pullRequest=7",
+              debtMinutes: 20,
+            },
+          }),
+          JSON.stringify({
+            v: 1,
+            id: "s-edge:VP-DUP:pr_merged:4",
+            seq: 4,
+            ts: "2026-12-21T01:05:00Z",
+            shiftId: "s-edge",
+            agent: "shaka",
+            type: "pr_merged",
+            issueKey: "VP-DUP",
+            state: "MERGED",
+            message: "Already merged in ledger",
+          }),
+        ].join("\n") + "\n",
+        "utf8"
+      );
+
+      const edgeFetch = async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url.startsWith("https://hooks.slack.com/")) {
+          throw new Error("slack follow-up unreachable");
+        }
+        if (method === "GET" && url.endsWith("/pulls/502")) {
+          return new Response("upstream error", { status: 500 });
+        }
+        if (method === "GET" && url.endsWith("/pulls/7")) {
+          return new Response(
+            JSON.stringify({ state: "closed", merged: true, merge_commit_sha: "mergedsha7", html_url: "https://github.com/srinjoy356/darkreader/pull/7" }),
+            { status: 200 }
+          );
+        }
+        if (method === "GET" && url.endsWith("/pulls/8")) {
+          return new Response(JSON.stringify({ state: "closed", merged: false }), { status: 200 });
+        }
+        if (method === "GET" && url.endsWith("/pulls/9")) {
+          return new Response(JSON.stringify({ state: "open", merged: false }), { status: 200 });
+        }
+        if (method === "PUT" && url.endsWith("/pulls/9/merge")) {
+          return new Response(JSON.stringify({ merged: false, message: "Merge conflict" }), { status: 409 });
+        }
+        if (method === "GET" && url.endsWith("/pulls/10")) {
+          return new Response(JSON.stringify({ state: "open", merged: false }), { status: 200 });
+        }
+        if (method === "PUT" && url.endsWith("/pulls/10/merge")) {
+          return new Response("gateway error", { status: 502 });
+        }
+        return new Response("{}", { status: 200 });
+      };
+
+      expect((await approveAndMergePullRequest(emptyDir, { issueKey: "VP-502", prNumber: 502 }, { fetchImpl: edgeFetch })).status).toBe(502);
+      const alreadyRes = await approveAndMergePullRequest(
+        emptyDir,
+        { shiftId: "s-edge", issueKey: "VP-ALREADY", prNumber: 7 },
+        { fetchImpl: edgeFetch }
+      );
+      expect(alreadyRes.ok).toBe(true);
+      expect(alreadyRes.alreadyMerged).toBe(true);
+      expect(alreadyRes.ledgerUpdated).toBe(true);
+
+      const dupLedgerRes = await approveAndMergePullRequest(
+        emptyDir,
+        { shiftId: "s-edge", issueKey: "VP-DUP", prNumber: 7 },
+        { fetchImpl: edgeFetch }
+      );
+      expect(dupLedgerRes.ok).toBe(true);
+      expect(dupLedgerRes.ledgerUpdated).toBe(false);
+
+      expect((await approveAndMergePullRequest(emptyDir, { issueKey: "VP-8", prNumber: 8 }, { fetchImpl: edgeFetch })).status).toBe(409);
+      expect((await approveAndMergePullRequest(emptyDir, { issueKey: "VP-9", prNumber: 9 }, { fetchImpl: edgeFetch })).status).toBe(409);
+      expect((await approveAndMergePullRequest(emptyDir, { issueKey: "VP-10", prNumber: 10 }, { fetchImpl: edgeFetch })).status).toBe(502);
+
+      const approveMw = createPrApproveMiddleware(emptyDir, { fetchImpl: edgeFetch });
+      expect((await invokeMiddleware(approveMw, "POST", "x".repeat(5000))).status).toBe(413);
+      expect((await invokeMiddleware(approveMw, "POST", "{invalid")).status).toBe(400);
+
+      expect(verifySlackSignature({ signingSecret: "s", timestampHeader: undefined, signatureHeader: "v0=a", rawBody: "" })).toBe(false);
+      expect(verifySlackSignature({ signingSecret: "s", timestampHeader: "abc", signatureHeader: "v0=a", rawBody: "" })).toBe(false);
+      expect(verifySlackSignature({ signingSecret: "s", timestampHeader: "100", signatureHeader: "v0=a", rawBody: "", nowMs: 1_000_000_000 })).toBe(false);
+      expect(verifySlackSignature({ signingSecret: "s", timestampHeader: "1000", signatureHeader: "v0=short", rawBody: "", nowMs: 1_000_000 })).toBe(false);
+
+      const slackMw = createSlackInteractionsMiddleware(emptyDir, {
+        fetchImpl: edgeFetch,
+        awaitBackground: true,
+      });
+      expect((await invokeMiddleware(slackMw, "GET")).status).toBe(405);
+      expect((await invokeMiddleware(slackMw, "POST", "x".repeat(70000))).status).toBe(413);
+      expect((await invokeMiddleware(slackMw, "POST", "   ")).status).toBe(400);
+      expect((await invokeMiddleware(slackMw, "POST", "foo=bar")).status).toBe(400);
+      expect((await invokeMiddleware(slackMw, "POST", "{badjson")).status).toBe(400);
+      expect((await invokeMiddleware(slackMw, "POST", JSON.stringify({ type: "view_submission" }))).status).toBe(200);
+      expect((await invokeMiddleware(slackMw, "POST", JSON.stringify({ type: "block_actions", actions: [{ action_id: "other", value: "{}" }] }))).status).toBe(200);
+      expect((await invokeMiddleware(slackMw, "POST", JSON.stringify({ type: "block_actions", actions: [{ action_id: "vegapunk_approve_pr:X", value: "{bad" }] }))).status).toBe(400);
+
+      // Already-merged + failed-merge Slack branches with failing response_url (gracefully caught)
+      expect((await invokeMiddleware(slackMw, "POST", JSON.stringify({
+        type: "block_actions",
+        response_url: "https://hooks.slack.com/actions/T/B/1",
+        user: { name: "Alice" },
+        actions: [{ action_id: "vegapunk_approve_pr:VP-7", value: JSON.stringify({ issueKey: "VP-ALREADY", prNumber: 7 }) }],
+      }))).status).toBe(200);
+      expect((await invokeMiddleware(slackMw, "POST", JSON.stringify({
+        type: "block_actions",
+        user: { id: "U9" },
+        actions: [{ action_id: "vegapunk_approve_pr:VP-8", value: JSON.stringify({ issueKey: "VP-8", prNumber: 8 }) }],
+      }))).status).toBe(200);
+
+      // Async immediate ack path (awaitBackground = false)
+      let processedResolve: ((r: unknown) => void) | undefined;
+      const processedPromise = new Promise((r) => { processedResolve = r; });
+      const asyncSlackMw = createSlackInteractionsMiddleware(emptyDir, {
+        fetchImpl: edgeFetch,
+        onActionProcessed: (r) => processedResolve?.(r),
+      });
+      const ack = await invokeMiddleware(asyncSlackMw, "POST", JSON.stringify({
+        type: "block_actions",
+        actions: [{ action_id: "vegapunk_approve_pr:VP-9", value: JSON.stringify({ issueKey: "VP-9", prNumber: 9 }) }],
+      }));
+      expect(ack.status).toBe(200);
+      expect(ack.body).toContain("Processing approval for PR #9");
+      await processedPromise;
+    } finally {
+      if (prevGhTok !== undefined) process.env.TARGET_GITHUB_TOKEN = prevGhTok;
+      if (prevLegacyTok !== undefined) process.env.GITHUB_TOKEN = prevLegacyTok;
+      if (prevRepoUrl !== undefined) process.env.TARGET_REPO_URL = prevRepoUrl;
+      if (prevSlackSecret !== undefined) process.env.SLACK_SIGNING_SECRET = prevSlackSecret;
+    }
   });
 });

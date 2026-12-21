@@ -309,11 +309,21 @@ function truncateButtonLabel(text: string, maxChars = 75): string {
   return `${text.slice(0, Math.max(0, maxChars - 1))}…`;
 }
 
+const TRAILING_SEPARATOR_CHARS = new Set([",", ":", ";", "-", " ", "\t", "\r", "\n"]);
+
+function trimTrailingSeparators(text: string): string {
+  let end = text.length;
+  while (end > 0 && TRAILING_SEPARATOR_CHARS.has(text[end - 1]!)) {
+    end -= 1;
+  }
+  return end === text.length ? text : text.slice(0, end);
+}
+
 function cleanFailureReasonForSlack(raw: string): string {
   const singleLine = raw.replace(/\s+/g, " ").trim();
   const toolIdx = singleLine.search(/\btool:\s*(shell|read_slice|apply_patch|diff_context|grep)\b/i);
   const clipped =
-    toolIdx > 24 ? `${singleLine.slice(0, toolIdx).replace(/[,:;-\s]+$/, "")} …` : singleLine;
+    toolIdx > 24 ? `${trimTrailingSeparators(singleLine.slice(0, toolIdx))} …` : singleLine;
   return truncateText(clipped, 260);
 }
 
