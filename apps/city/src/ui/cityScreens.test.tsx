@@ -254,7 +254,7 @@ describe("city: extracted screen views", () => {
     );
     expect(deliverHtml).toContain("./assets/characters/pythagoras/anims/celebrate.png");
     expect(deliverHtml).toContain("Delivering Morning Newspaper...");
-    expect(deliverHtml).toContain("Extra! Morning Edition");
+    expect(deliverHtml).toContain("EXTRA! MORNING EDITION");
 
     const deliveredHtml = renderToStaticMarkup(
       <ReportScreen
