@@ -9,6 +9,7 @@ import {
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
+import { createProviderMiddleware } from "./src/server/providerMiddleware.js";
 
 const REPO_ROOT = resolve(__dirname, "../..");
 const RUNS_DIR = resolve(REPO_ROOT, "runs");
@@ -184,6 +185,8 @@ function attachCityMiddlewares(middlewares: {
       shifts,
     });
   });
+
+  middlewares.use("/api/provider", createProviderMiddleware(REPO_ROOT));
 
   middlewares.use("/api/shift", (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");

@@ -292,9 +292,211 @@ function collectExtraSecrets(
     env.TARGET_GITHUB_TOKEN,
     env.GITHUB_TOKEN,
     env.NVIDIA_API_KEY,
+    env.OLLAMA_API_KEY,
     env.TIRION_VORTEX_TOKEN,
     env.SLACK_BOT_TOKEN,
   ].filter((v): v is string => typeof v === "string" && v.length >= 6);
+}
+
+export type TirionProviderChoice = "ollama" | "nvidia";
+
+export interface TirionProviderPreset {
+  provider: TirionProviderChoice;
+  profile: string;
+  model: string;
+  ollamaHost: string;
+}
+
+export const DEFAULT_OLLAMA_MODEL = "qwen3.5:9b";
+export const DEFAULT_OLLAMA_HOST = "http://localhost:11434";
+export const DEFAULT_NVIDIA_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
+export const DEFAULT_NVIDIA_PROFILE = "openai_compatible";
+
+/** Maps a logical provider choice (`ollama` or `nvidia`) to Tirion env settings. */
+export function resolveProviderPreset(
+  provider: TirionProviderChoice,
+  modelOverride?: string,
+  options: { ollamaHost?: string; nvidiaProfile?: string } = {}
+): TirionProviderPreset {
+  const cleanModel = modelOverride?.trim();
+  const ollamaHost = options.ollamaHost?.trim() || DEFAULT_OLLAMA_HOST;
+  if (provider === "ollama") {
+    return {
+      provider: "ollama",
+      profile: "ollama",
+      model: cleanModel || DEFAULT_OLLAMA_MODEL,
+      ollamaHost,
+    };
+  }
+  return {
+    provider: "nvidia",
+    profile: options.nvidiaProfile?.trim() || DEFAULT_NVIDIA_PROFILE,
+    model: cleanModel || DEFAULT_NVIDIA_MODEL,
+    ollamaHost,
+  };
+}
+
+/** Updates or appends key=value pairs in a `.env` file string while preserving all other lines and secrets. */
+export function upsertEnvKeys(
+  rawEnv: string,
+  updates: Readonly<Record<string, string>>
+): string {
+  const eol = rawEnv.includes("\r\n") ? "\r\n" : "\n";
+  const lines = rawEnv.length > 0 ? rawEnv.split(/\r?\n/) : [];
+  const seen = new Set<string>();
+  const nextLines = lines.map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) {
+      return line;
+    }
+    const eq = line.indexOf("=");
+    if (eq <= 0) {
+      return line;
+    }
+    const key = line.slice(0, eq).trim();
+    if (!Object.prototype.hasOwnProperty.call(updates, key)) {
+      return line;
+    }
+    seen.add(key);
+    return `${key}=${updates[key]}`;
+  });
+  for (const [key, val] of Object.entries(updates)) {
+    if (!seen.has(key)) {
+      while (nextLines.length > 0 && nextLines[nextLines.length - 1] === "") {
+        nextLines.pop();
+      }
+      nextLines.push(`${key}=${val}`);
+    }
+  }
+  while (nextLines.length > 0 && nextLines[nextLines.length - 1] === "") {
+    nextLines.pop();
+  }
+  return `${nextLines.join(eol)}${eol}`;
+}
+
+/** Applies `--provider` / `--model` shift flags without modifying `.env`. */
+export function applyShiftProviderOverrides(
+  args: readonly string[],
+  baseEnv: Readonly<Record<string, string | undefined>>
+): Record<string, string | undefined> {
+  const rawProvider = getArg(args, "--provider")?.trim().toLowerCase();
+  const rawModel = getArg(args, "--model")?.trim();
+  const out: Record<string, string | undefined> = { ...baseEnv };
+  if (rawProvider) {
+    if (rawProvider !== "ollama" && rawProvider !== "nvidia") {
+      throw new Error(`Invalid --provider '${rawProvider}'. Expected 'ollama' or 'nvidia'.`);
+    }
+    const preset = resolveProviderPreset(rawProvider, rawModel, {
+      ollamaHost: baseEnv.OLLAMA_HOST,
+      nvidiaProfile:
+        baseEnv.TIRION_PROVIDER_PROFILE && baseEnv.TIRION_PROVIDER_PROFILE !== "ollama"
+          ? baseEnv.TIRION_PROVIDER_PROFILE
+          : DEFAULT_NVIDIA_PROFILE,
+    });
+    out.TIRION_PROVIDER_PROFILE = preset.profile;
+    out.TIRION_MODEL = preset.model;
+    out.OLLAMA_HOST = preset.ollamaHost;
+    return out;
+  }
+  if (rawModel) {
+    out.TIRION_MODEL = rawModel;
+  }
+  return out;
+}
+
+/** Switches or inspects the active Tirion model provider (`ollama` vs `nvidia`) in `.env`. */
+export function runProviderCommand(
+  args: readonly string[],
+  repoRoot: string = process.cwd(),
+  env: Readonly<Record<string, string | undefined>> = process.env
+): {
+  exitCode: number;
+  provider: TirionProviderChoice;
+  profile: string;
+  model: string;
+  ollamaHost: string;
+} {
+  const sub = args[0]?.trim().toLowerCase();
+  const envPath = join(repoRoot, ".env");
+  const fileEnv: Record<string, string | undefined> = {};
+  if (existsSync(envPath)) {
+    loadLocalEnv(repoRoot, fileEnv);
+  }
+  const diskEnv: Record<string, string | undefined> = { ...env, ...fileEnv };
+  const currentProfile = diskEnv.TIRION_PROVIDER_PROFILE ?? DEFAULT_NVIDIA_PROFILE;
+  const currentProvider: TirionProviderChoice = currentProfile === "ollama" ? "ollama" : "nvidia";
+  const currentModel =
+    diskEnv.TIRION_MODEL ??
+    (currentProvider === "ollama" ? DEFAULT_OLLAMA_MODEL : DEFAULT_NVIDIA_MODEL);
+  const currentHost = diskEnv.OLLAMA_HOST ?? DEFAULT_OLLAMA_HOST;
+
+  if (!sub || sub === "status") {
+    const status = {
+      action: "provider",
+      provider: currentProvider,
+      profile: currentProfile,
+      model: currentModel,
+      ollamaHost: currentHost,
+      nvidiaApiKeyConfigured: Boolean(diskEnv.NVIDIA_API_KEY?.trim()),
+      ollamaApiKeyConfigured: Boolean(diskEnv.OLLAMA_API_KEY?.trim()),
+    };
+    console.log(JSON.stringify(status, null, 2));
+    return {
+      exitCode: 0,
+      provider: currentProvider,
+      profile: currentProfile,
+      model: currentModel,
+      ollamaHost: currentHost,
+    };
+  }
+
+  if (sub !== "ollama" && sub !== "nvidia") {
+    console.error("Usage: pnpm vegapunk provider [status | ollama | nvidia] [--model <model>] [--profile <profile>]");
+    return {
+      exitCode: 2,
+      provider: currentProvider,
+      profile: currentProfile,
+      model: currentModel,
+      ollamaHost: currentHost,
+    };
+  }
+
+  const preset = resolveProviderPreset(sub, getArg(args, "--model"), {
+    ollamaHost: getArg(args, "--host") ?? diskEnv.OLLAMA_HOST,
+    nvidiaProfile:
+      getArg(args, "--profile") ??
+      (currentProfile !== "ollama" ? currentProfile : DEFAULT_NVIDIA_PROFILE),
+  });
+
+  const baseRaw = existsSync(envPath)
+    ? readFileSync(envPath, "utf8")
+    : existsSync(join(repoRoot, ".env.example"))
+      ? readFileSync(join(repoRoot, ".env.example"), "utf8")
+      : "";
+  const nextRaw = upsertEnvKeys(baseRaw, {
+    TIRION_PROVIDER_PROFILE: preset.profile,
+    TIRION_MODEL: preset.model,
+    ...(preset.provider === "ollama" ? { OLLAMA_HOST: preset.ollamaHost } : {}),
+  });
+  writeFileSync(envPath, nextRaw, "utf8");
+
+  const result = {
+    action: "provider",
+    switched: true,
+    provider: preset.provider,
+    profile: preset.profile,
+    model: preset.model,
+    ollamaHost: preset.ollamaHost,
+    envPath,
+  };
+  console.log(JSON.stringify(result, null, 2));
+  return {
+    exitCode: 0,
+    provider: preset.provider,
+    profile: preset.profile,
+    model: preset.model,
+    ollamaHost: preset.ollamaHost,
+  };
 }
 
 async function runCheckedGit(
@@ -487,7 +689,7 @@ export async function runRealShiftCommand(
       "--step-delay-ms is refused in real mode (only allowed with --fake)."
     );
   }
-  const env = overrides.env ?? process.env;
+  const env = applyShiftProviderOverrides(args, overrides.env ?? process.env);
   const basePolicy = loadPolicyFile(repoRoot);
   const shiftId = getArg(args, "--shift-id") ?? buildDefaultShiftId();
   const outBase = resolve(repoRoot, getArg(args, "--out") ?? join("runs", shiftId));
@@ -570,6 +772,7 @@ export async function runRealShiftCommand(
           providerProfile: env.TIRION_PROVIDER_PROFILE,
           modelEnv: {
             ...(env.NVIDIA_API_KEY ? { NVIDIA_API_KEY: env.NVIDIA_API_KEY } : {}),
+            ...(env.OLLAMA_API_KEY ? { OLLAMA_API_KEY: env.OLLAMA_API_KEY } : {}),
             ...(env.OLLAMA_HOST ? { OLLAMA_HOST: env.OLLAMA_HOST } : {}),
             ...(env.LOCALAPPDATA ? { LOCALAPPDATA: env.LOCALAPPDATA } : {}),
             ...(env.TIRION_BUILD_PROVIDER_PROFILE
@@ -1191,6 +1394,10 @@ export async function runCli(
     return runKillSwitchCommand(args.slice(1), repoRoot).exitCode;
   }
 
+  if (cmd === "provider") {
+    return runProviderCommand(args.slice(1), repoRoot, process.env).exitCode;
+  }
+
   if (cmd === "watchdog") {
     const rest = args.slice(1);
     const cliEntry = join(repoRoot, "scripts", "vegapunk.ts");
@@ -1202,7 +1409,7 @@ export async function runCli(
   }
 
   console.error(
-    "Usage: pnpm vegapunk <shift [--fake [--step-delay-ms <ms>]] | doctor | status | snapshot | scrub | report | replay-bundle | kill-switch | watchdog> [options]"
+    "Usage: pnpm vegapunk <shift [--fake [--step-delay-ms <ms>]] | provider [status|ollama|nvidia] | doctor | status | snapshot | scrub | report | replay-bundle | kill-switch | watchdog> [options]"
   );
   return 2;
 }

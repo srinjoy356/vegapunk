@@ -9,16 +9,20 @@ import { runWithWatchdog } from "@vegapunk/core";
 import { readLedger } from "@vegapunk/ledger";
 import { createFakePorts } from "@vegapunk/testing";
 import {
+  applyShiftProviderOverrides,
   ensureTargetRepoClone,
   loadLocalEnv,
+  resolveProviderPreset,
   runCli,
   runDoctorCommand,
+  runProviderCommand,
   runRealShiftCommand,
   runReplayBundleCommand,
   runReportCommand,
   runScrubCommand,
   runSnapshotCommand,
   runStatusCommand,
+  upsertEnvKeys,
 } from "./vegapunk.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -1016,5 +1020,63 @@ describe("scripts/vegapunk CLI", () => {
     );
     expect(missingRep.exitCode).toBe(2);
     expect(postedBodies).toHaveLength(missingCallsBefore);
+  });
+
+  it("switches Tirion provider presets between Ollama (qwen3.5:9b) and NVIDIA while preserving .env secrets", () => {
+    const work = makeTempDir("vp-provider-");
+    const envPath = join(work, ".env");
+    writeFileSync(
+      envPath,
+      [
+        "# Local env",
+        "NVIDIA_API_KEY=test-nvidia-key-placeholder",
+        "TIRION_PROVIDER_PROFILE=openai_compatible",
+        "TIRION_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b",
+        "SONAR_TOKEN=test-sonar-token-placeholder",
+        "",
+      ].join("\n"),
+      "utf8"
+    );
+
+    const statusBefore = runProviderCommand(["status"], work);
+    expect(statusBefore.exitCode).toBe(0);
+    expect(statusBefore.provider).toBe("nvidia");
+
+    const switchedOllama = runProviderCommand(["ollama", "--model", "qwen3.5:9b"], work);
+    expect(switchedOllama.exitCode).toBe(0);
+    expect(switchedOllama.provider).toBe("ollama");
+    expect(switchedOllama.profile).toBe("ollama");
+    expect(switchedOllama.model).toBe("qwen3.5:9b");
+
+    const afterOllamaText = readFileSync(envPath, "utf8");
+    expect(afterOllamaText).toContain("NVIDIA_API_KEY=test-nvidia-key-placeholder");
+    expect(afterOllamaText).toContain("SONAR_TOKEN=test-sonar-token-placeholder");
+    expect(afterOllamaText).toContain("TIRION_PROVIDER_PROFILE=ollama");
+    expect(afterOllamaText).toContain("TIRION_MODEL=qwen3.5:9b");
+    expect(afterOllamaText).toContain("OLLAMA_HOST=http://localhost:11434");
+
+    const statusMid = runProviderCommand(["status"], work);
+    expect(statusMid.provider).toBe("ollama");
+    expect(statusMid.model).toBe("qwen3.5:9b");
+
+    const switchedNvidia = runProviderCommand(["nvidia"], work);
+    expect(switchedNvidia.exitCode).toBe(0);
+    expect(switchedNvidia.provider).toBe("nvidia");
+    expect(switchedNvidia.profile).toBe("openai_compatible");
+    expect(switchedNvidia.model).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
+
+    const bad = runProviderCommand(["unknown"], work);
+    expect(bad.exitCode).toBe(2);
+
+    const cliOverridden = applyShiftProviderOverrides(
+      ["--provider", "ollama", "--model", "qwen3.5:9b"],
+      { TIRION_PROVIDER_PROFILE: "openai_compatible" }
+    );
+    expect(cliOverridden.TIRION_PROVIDER_PROFILE).toBe("ollama");
+    expect(cliOverridden.TIRION_MODEL).toBe("qwen3.5:9b");
+    expect(() => applyShiftProviderOverrides(["--provider", "bad"], {})).toThrow();
+
+    expect(resolveProviderPreset("ollama").model).toBe("qwen3.5:9b");
+    expect(upsertEnvKeys("A=1\n", { B: "2" })).toBe("A=1\nB=2\n");
   });
 });
