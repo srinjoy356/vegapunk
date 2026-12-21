@@ -224,8 +224,10 @@ describe("city: extracted screen views", () => {
         initialDeliveryPhase="walking"
       />
     );
-    expect(walkHtml).toContain("./assets/characters/pythagoras/anims/move_east.png");
-    expect(walkHtml).toContain("Pythagoras is approaching with the morning edition...");
+    expect(walkHtml).toContain("./newspaper/newspaperoffice.webp");
+    expect(walkHtml).toContain("./assets/characters/pythagoras/anims/move_west.png");
+    expect(walkHtml).toContain("./assets/ui/btn_skip_animation.png");
+    expect(walkHtml).toContain("Pythagoras is bringing the morning edition from the kiosk...");
     expect(walkHtml).toContain("Skip Animation");
 
     const openHtml = renderToStaticMarkup(
@@ -238,7 +240,7 @@ describe("city: extracted screen views", () => {
     );
     expect(openHtml).toContain("./assets/characters/pythagoras/anims/read.png");
     expect(openHtml).toContain("Pythagoras opens the dispatch book...");
-    expect(openHtml).toContain("vp-delivery-book-glow");
+    expect(openHtml).not.toContain("vp-delivery-book-glow");
 
     const deliverHtml = renderToStaticMarkup(
       <ReportScreen
@@ -251,6 +253,17 @@ describe("city: extracted screen views", () => {
     expect(deliverHtml).toContain("./assets/characters/pythagoras/anims/celebrate.png");
     expect(deliverHtml).toContain("Delivering Morning Newspaper...");
     expect(deliverHtml).toContain("EXTRA! MORNING EDITION");
+
+    const deliveredHtml = renderToStaticMarkup(
+      <ReportScreen
+        events={events}
+        sonarEvidence={null}
+        satelliteNotes={null}
+        initialDeliveryPhase="delivered"
+      />
+    );
+    expect(deliveredHtml).toContain("./assets/ui/btn_replay_animation.png");
+    expect(deliveredHtml).toContain("Replay Animation");
 
     const embedded = await loadEmbeddedNewspaperAssets(async (input) => {
       const url = typeof input === "string" ? input : "";

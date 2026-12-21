@@ -51,6 +51,8 @@ export const UI_PNG = {
   btnHumanApprovePr: `${BASE}/btn_human_approve_pr.png`,
   btnConfirmMerge: `${BASE}/btn_confirm_merge.png`,
   btnCancel: `${BASE}/btn_cancel.png`,
+  btnReplayAnimation: `${BASE}/btn_replay_animation.png`,
+  btnSkipAnimation: `${BASE}/btn_skip_animation.png`,
   btnCloseX: `${BASE}/btn_close_x.png`,
   btnAllAgents: `${BASE}/btn_all_agents.png`,
   btnAllShifts: `${BASE}/btn_all_shifts.png`,
