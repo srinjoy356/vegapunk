@@ -240,6 +240,8 @@ describe("city: extracted screen views", () => {
     );
     expect(openHtml).toContain("./assets/characters/pythagoras/anims/read.png");
     expect(openHtml).toContain("Pythagoras opens the dispatch book...");
+    expect(openHtml).not.toContain("Performing ledger verification book-opening sequence");
+    expect(openHtml).not.toContain("Vegapunk Autonomous Shift Dispatch");
     expect(openHtml).not.toContain("vp-delivery-book-glow");
 
     const deliverHtml = renderToStaticMarkup(
@@ -252,7 +254,7 @@ describe("city: extracted screen views", () => {
     );
     expect(deliverHtml).toContain("./assets/characters/pythagoras/anims/celebrate.png");
     expect(deliverHtml).toContain("Delivering Morning Newspaper...");
-    expect(deliverHtml).toContain("EXTRA! MORNING EDITION");
+    expect(deliverHtml).toContain("Extra! Morning Edition");
 
     const deliveredHtml = renderToStaticMarkup(
       <ReportScreen
@@ -262,6 +264,7 @@ describe("city: extracted screen views", () => {
         initialDeliveryPhase="delivered"
       />
     );
+    expect(deliveredHtml).toContain("./assets/ui/badge_delivered_by_pythagoras.png");
     expect(deliveredHtml).toContain("./assets/ui/btn_replay_animation.png");
     expect(deliveredHtml).toContain("Replay Animation");
 
