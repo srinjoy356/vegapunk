@@ -58,14 +58,14 @@ export const MORNING_NEWSPAPER_CSS = `@import url('https://fonts.googleapis.com/
 .mnp .who{display:flex;gap:10px;min-height:105px}
 .mnp .who img{width:88px;height:100px;object-fit:cover;border:1px solid;filter:grayscale(1) sepia(.4) contrast(1.15);mix-blend-mode:multiply}
 .mnp .who h4{font-size:24px}
-.mnp .who span{display:inline-block;border:1px solid;padding:0 6px;margin:0 8px 6px 0;font:700 11px Oswald,sans-serif}
+.mnp .who>div>span{display:inline-block;border:1px solid;padding:0 6px;margin:0 8px 6px 0;font:700 11px Oswald,sans-serif}
 .mnp .crew footer{display:flex;justify-content:space-between;border-top:1px solid;padding-top:6px;font-size:10px}
 .mnp .end{display:flex;justify-content:space-between;align-items:center;border-top:3px double;margin-top:20px;padding-top:12px}
 .mnp .end b{border:3px double;padding:2px 10px}
 .mnp :focus-visible{outline:2px solid #6e2f25}
 .mnp{color:#24190f;background:#cdb185 var(--paper)}
 .mnp .sheet{background:radial-gradient(ellipse farthest-side at center,transparent 80%,#8a5a2540),var(--paper);box-shadow:inset 0 0 70px #6b3f1699,inset 0 0 14px #4a290c80}
-.mnp h2,.mnp h3,.mnp h4,.mnp nav,.mnp .dateline,.mnp dl,.mnp button,.mnp summary,.mnp .stamp,.mnp footer,.mnp .bar span,.mnp small,.mnp .sub,.mnp .who span,.mnp .btn-link{font-family:'Roboto Condensed','Arial Narrow',sans-serif}
+.mnp h2,.mnp h3,.mnp h4,.mnp nav,.mnp .dateline,.mnp dl,.mnp button,.mnp summary,.mnp .stamp,.mnp footer,.mnp .bar span,.mnp small,.mnp .sub,.mnp .who>div>span,.mnp .btn-link{font-family:'Roboto Condensed','Arial Narrow',sans-serif}
 .mnp .mast{position:relative;width:912px;margin:0 auto}
 .mnp .mast img{display:block;width:100%}
 .mnp .mast .logo{position:absolute;width:52px;left:430px;top:36px}

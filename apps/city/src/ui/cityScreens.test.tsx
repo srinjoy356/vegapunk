@@ -431,6 +431,44 @@ describe("city: extracted screen views", () => {
     expect(newsHtml).toContain("police-lineup");
     expect(newsHtml).toContain("cctv-frames");
     expect(newsHtml).toContain("mnp-redact");
+
+    const singleSpendEvents = [
+      {
+        v: 1 as const,
+        id: "dup:VP-1:budget_update:1",
+        seq: 1,
+        ts: "2026-12-21T00:10:00Z",
+        shiftId: "dup-cost",
+        agent: "york" as const,
+        type: "budget_update" as const,
+        issueKey: "VP-1",
+        message: "York recorded $0.09",
+        data: { usdSpent: 0.0885 },
+        evidence: { costUsd: 0.0885 },
+      },
+      {
+        v: 1 as const,
+        id: "dup:VP-1:fix_produced:1",
+        seq: 2,
+        ts: "2026-12-21T00:10:01Z",
+        shiftId: "dup-cost",
+        agent: "edison" as const,
+        type: "fix_produced" as const,
+        issueKey: "VP-1",
+        state: "REJECTED" as const,
+        message: "Edison produced fix",
+        evidence: { costUsd: 0.0885 },
+      },
+    ];
+    const dedupVm = buildMorningNewspaperViewModel({
+      report: generateMorningReport(singleSpendEvents),
+      satellites: [],
+      sonarEvidence: null,
+      events: singleSpendEvents,
+    });
+    expect(dedupVm.thermalReceipt.items[0]?.amount).toBe("$0.09");
+    expect(dedupVm.thermalReceipt.totalUsd).toBe("$0.09");
+    expect(dedupVm.dispatchLabel).toBe("LEDGER-PROVENANCED DISPATCH");
   });
 
   it("renders empty-state views cleanly without crashing", () => {
