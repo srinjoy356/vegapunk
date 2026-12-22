@@ -810,7 +810,7 @@ export class GitHubScmAdapter implements ScmPort {
   ): Promise<PullRequest> {
     const safeBranch = assertSafeFeatureBranch(branch, this.client.defaultBranch);
     const existing = await this.findPullRequest(safeBranch);
-    if (existing && existing.state !== "closed") {
+    if (existing && existing.state === "open") {
       return existing;
     }
 
@@ -823,7 +823,7 @@ export class GitHubScmAdapter implements ScmPort {
     } catch (err) {
       if (err instanceof AdapterHttpError && err.status === 422) {
         const raceExisting = await this.findPullRequest(safeBranch);
-        if (raceExisting && raceExisting.state !== "closed") {
+        if (raceExisting && raceExisting.state === "open") {
           return raceExisting;
         }
       }

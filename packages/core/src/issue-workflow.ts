@@ -967,7 +967,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         return { branch, commitSha: null };
       }
       const existing = await ports.scm.findPullRequest(branch);
-      if (existing && existing.state !== "closed") {
+      if (existing && existing.state === "open") {
         await emitStepCompleted(issue.key, "commit_push", attempt);
         maybeInjectCrash("commit_push", "after", issue.key);
         return { branch, commitSha: "existing-pr-branch" };
@@ -1012,7 +1012,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
 
       const existing = await ports.scm.findPullRequest(branch);
       const pr =
-        (existing && existing.state !== "closed" ? existing : null) ??
+        (existing && existing.state === "open" ? existing : null) ??
         (await ports.scm.openPullRequest(
           branch,
           `fix(${issue.key}): ${issue.message.slice(0, 72)}`,

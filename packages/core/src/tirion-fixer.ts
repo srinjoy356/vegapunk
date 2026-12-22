@@ -113,7 +113,7 @@ export function buildTirionPrompt(
     "Constraints:",
     "- Keep changes minimal, scoped to the issue and directly related tests, and preserve exact semantics (do NOT break loop indexing or edge cases).",
     "- Read and edit ONLY the target file path inside the worktree above; NEVER create temporary helper scripts (.py, .js, .sh) inside the worktree.",
-    "- Avoid ESLint-forbidden `void` expressions on ignored promises, and keep regex literal closing `/` delimiters intact.",
+    "- Avoid ESLint-forbidden `void` expressions on ignored promises, keep regex literal closing `/` delimiters intact, and use only standard ES2018 JS/TS regex syntax (never use PCRE atomic groups `(?>...)`, possessive quantifiers `*+`/`++`, or inline flags `(?i)`).",
     "- Do NOT run any git commands (never git add, git commit, git push, git checkout, or git reset) — leave your edits uncommitted in the worktree.",
     "- Do NOT run npx, npm, pnpm, node, tsc, eslint, build, lint, or test commands in this bare worktree (dependencies are not installed locally; Vegapunk's isolated Docker runner executes the full build, lint, types, and test suite automatically right after you finish).",
     "- Read the surrounding function carefully, apply the minimal behavior-preserving edit, re-read the edited lines to confirm correctness, and stop.",

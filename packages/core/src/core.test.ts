@@ -313,6 +313,8 @@ describe("core: TirionFixerAdapter (Edison)", () => {
     );
     expect(prompt).toContain("/tmp/wt-s1/src/a.ts:10");
     expect(prompt).toContain("Worktree path");
+    expect(prompt).toContain("ES2018");
+    expect(prompt).toContain("(?>...)");
 
     const fromMicros = parseTirionResultJson(
       JSON.stringify({
@@ -2010,5 +2012,45 @@ describe("core: LilithAdversarialGate (adversarial_check)", () => {
     });
     const failCiSummary = await failCiDaemon.run();
     expect(failCiSummary.outcomes[0]?.finalState).toBe("REJECTED");
+
+    // 4. Previously merged PR on the same branch name must NOT be reused by vp_commit_push / vp_open_pr
+    const portsPriorMerged = createFakePorts([sampleIssue]);
+    let pushedFresh = 0;
+    let openedFresh = 0;
+    portsPriorMerged.scm.findPullRequest = async () => ({
+      number: 47,
+      url: "https://github.com/org/repo/pull/47",
+      branch: `vegapunk/${sampleIssue.key}`,
+      state: "merged",
+    });
+    const origPriorPush = portsPriorMerged.scm.pushBranch.bind(portsPriorMerged.scm);
+    portsPriorMerged.scm.pushBranch = async (wt, br) => {
+      pushedFresh += 1;
+      return origPriorPush(wt, br);
+    };
+    portsPriorMerged.scm.openPullRequest = async (branch, _title, _body) => {
+      openedFresh += 1;
+      return {
+        number: 48,
+        url: "https://github.com/org/repo/pull/48",
+        branch,
+        state: "open",
+      };
+    };
+    const priorMergedDaemon = new VegapunkDaemon({
+      shiftId: "prior-merged-new-pr",
+      shiftDir: join(dir, "shift-prior-merged"),
+      stateDir: join(dir, "state-prior-merged"),
+      policy: { ...TEST_POLICY, concurrency: 1 },
+      ports: portsPriorMerged,
+      synthetic: true,
+      heartbeatIntervalMs: 0,
+      gatePollIntervalMs: 1,
+      patrolTicks: 0,
+    });
+    const priorMergedSummary = await priorMergedDaemon.run();
+    expect(priorMergedSummary.outcomes[0]?.finalState).toBe("MERGED");
+    expect(pushedFresh).toBe(1);
+    expect(openedFresh).toBe(1);
   });
 });
