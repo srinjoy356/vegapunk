@@ -163,17 +163,25 @@ export async function writeMorningReportFiles(
   const mdPath = join(shiftDir, "report.md");
   const htmlPath = join(shiftDir, "report.html");
   const discordPath = join(shiftDir, "discord.txt");
+  const comicPath = join(shiftDir, "comic.svg");
   writeFileSync(mdPath, report.markdown, "utf8");
   writeFileSync(htmlPath, report.html, "utf8");
   writeFileSync(discordPath, report.discordMessage, "utf8");
+  const reportPaths = [mdPath, htmlPath, discordPath];
+  const reportHashes: Record<string, string> = {
+    markdownSha256: sha256Text(report.markdown),
+    htmlSha256: sha256Text(report.html),
+    discordSha256: sha256Text(report.discordMessage),
+  };
+  if (report.comicSvg) {
+    writeFileSync(comicPath, report.comicSvg, "utf8");
+    reportPaths.push(comicPath);
+    reportHashes.comicSha256 = sha256Text(report.comicSvg);
+  }
   return {
     report,
-    reportPaths: [mdPath, htmlPath, discordPath],
-    reportHashes: {
-      markdownSha256: sha256Text(report.markdown),
-      htmlSha256: sha256Text(report.html),
-      discordSha256: sha256Text(report.discordMessage),
-    },
+    reportPaths,
+    reportHashes,
     sanitizedSatellites: audit.sanitizedSatellites,
   };
 }

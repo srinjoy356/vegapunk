@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { generateMorningReport, isCompliantSatelliteNote } from "@vegapunk/report";
+import { generateMorningReport, isCompliantSatelliteNote, buildReportData } from "@vegapunk/report";
+import { ComicStrip, triggerComicPngExport, triggerComicSvgExport } from "./ComicStrip.js";
 import { foldLedger } from "../state/reducer.js";
 import { buildReportSatelliteCards, parseJsonlEvents } from "./cityViewHelpers.js";
 import {
@@ -269,6 +270,10 @@ describe("city: extracted screen views", () => {
     expect(deliveredHtml).toContain("./assets/ui/badge_delivered_by_pythagoras.png");
     expect(deliveredHtml).toContain("./assets/ui/btn_replay_animation.png");
     expect(deliveredHtml).toContain("Replay Animation");
+    expect(deliveredHtml).toContain("SUNDAY FUNNIES: THE NIGHT SHIFT");
+    expect(deliveredHtml).toContain("comic-export-svg");
+    expect(deliveredHtml).toContain("comic-export-png");
+    expect(deliveredHtml).toContain("data:image/svg+xml");
 
     const embedded = await loadEmbeddedNewspaperAssets(async (input) => {
       const url = typeof input === "string" ? input : "";
@@ -511,7 +516,7 @@ describe("city: extracted screen views", () => {
     expect(dedupVm.bouncerFunnel.find((s) => s.label === "Merged Inside")?.count).toBe(1);
   });
 
-  it("renders empty-state views cleanly without crashing", () => {
+  it("renders empty-state views cleanly without crashing", async () => {
     const emptyState = foldLedger([]);
 
     expect(renderToStaticMarkup(<IssuesScreen cityState={emptyState} />)).toContain(
@@ -529,5 +534,24 @@ describe("city: extracted screen views", () => {
     ).toContain("No rejections, rollbacks, or crashes recorded this shift.");
     expect(renderToStaticMarkup(<AgentHeadThumb agentId="system" />)).toContain("./assets/icon.png");
     expect(renderToStaticMarkup(<AgentHeadThumb agentId="custom-agent" />)).toContain("#00d9ff");
+
+    let exportedSvg = "";
+    let exportedPngShift = "";
+    triggerComicSvgExport("<svg/>", "s-exp", (svg) => {
+      exportedSvg = svg;
+    });
+    expect(exportedSvg).toBe("<svg/>");
+    triggerComicSvgExport("<svg/>", "s-exp");
+
+    await triggerComicPngExport("<svg/>", "s-exp", (_svg, id) => {
+      exportedPngShift = id;
+    });
+    expect(exportedPngShift).toBe("s-exp");
+    await triggerComicPngExport("<svg/>", "s-exp");
+
+    const comicOnlyHtml = renderToStaticMarkup(<ComicStrip reportData={buildReportData([])} />);
+    expect(comicOnlyHtml).toContain("comic-strip-section");
+    expect(comicOnlyHtml).toContain("EXPORT PNG");
+    expect(comicOnlyHtml).not.toContain("SIMULATED");
   });
 });
