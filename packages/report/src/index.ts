@@ -5,5 +5,6 @@ export * from "./report-data.js";
 export * from "./digest.js";
 export * from "./comic-mascots.js";
 export * from "./comic.js";
+export * from "./voice.js";
 export * from "./generator.js";
 export * from "./slack.js";

@@ -3,7 +3,19 @@ import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { generateMorningReport, isCompliantSatelliteNote, buildReportData } from "@vegapunk/report";
-import { ComicStrip, triggerComicPngExport, triggerComicSvgExport } from "./ComicStrip.js";
+import {
+  ComicStrip,
+  readPanelCopy,
+  triggerComicPngExport,
+  triggerComicSvgExport,
+} from "./ComicStrip.js";
+import { renderVintageComicSvg } from "./renderVintageComic.js";
+import {
+  VoiceBriefingPlayer,
+  beginVoicePlaybackSession,
+  performVoiceControlAction,
+  resolveVoicePlayButtonLabel,
+} from "./VoiceBriefingPlayer.js";
 import { foldLedger } from "../state/reducer.js";
 import { buildReportSatelliteCards, parseJsonlEvents } from "./cityViewHelpers.js";
 import {
@@ -230,7 +242,9 @@ describe("city: extracted screen views", () => {
     expect(walkHtml).toContain("./newspaper/newspaperoffice.webp");
     expect(walkHtml).toContain("./assets/characters/pythagoras/anims/move_west.png");
     expect(walkHtml).toContain("./assets/ui/btn_skip_animation.png");
-    expect(walkHtml).toContain("Pythagoras is bringing the morning edition from the kiosk...");
+    expect(walkHtml).toContain("left:86%");
+    expect(walkHtml).not.toContain("vp-delivery-status");
+    expect(walkHtml).not.toContain("Pythagoras is bringing the morning edition from the kiosk...");
     expect(walkHtml).toContain("Skip Animation");
 
     const openHtml = renderToStaticMarkup(
@@ -242,7 +256,8 @@ describe("city: extracted screen views", () => {
       />
     );
     expect(openHtml).toContain("./assets/characters/pythagoras/anims/read.png");
-    expect(openHtml).toContain("Pythagoras opens the dispatch book...");
+    expect(openHtml).not.toContain("vp-delivery-status");
+    expect(openHtml).not.toContain("Pythagoras opens the dispatch book...");
     expect(openHtml).not.toContain("Performing ledger verification book-opening sequence");
     expect(openHtml).not.toContain("Vegapunk Autonomous Shift Dispatch");
     expect(openHtml).not.toContain("vp-delivery-book-glow");
@@ -256,7 +271,8 @@ describe("city: extracted screen views", () => {
       />
     );
     expect(deliverHtml).toContain("./assets/characters/pythagoras/anims/celebrate.png");
-    expect(deliverHtml).toContain("Delivering Morning Newspaper...");
+    expect(deliverHtml).not.toContain("vp-delivery-status");
+    expect(deliverHtml).not.toContain("Delivering Morning Newspaper...");
     expect(deliverHtml).toContain("EXTRA! MORNING EDITION");
 
     const deliveredHtml = renderToStaticMarkup(
@@ -553,5 +569,311 @@ describe("city: extracted screen views", () => {
     expect(comicOnlyHtml).toContain("comic-strip-section");
     expect(comicOnlyHtml).toContain("EXPORT PNG");
     expect(comicOnlyHtml).not.toContain("SIMULATED");
+
+    expect(readPanelCopy(null)).toBeNull();
+    expect(
+      readPanelCopy({
+        caption: "LINE & <TAG>",
+        balloons: ["HELLO", { text: "WORLD" }],
+      })
+    ).toEqual({
+      caption: "LINE & <TAG>",
+      bubbles: ["HELLO", "WORLD"],
+    });
+    const vintageSvg = renderVintageComicSvg(
+      {
+        shiftId: "night-test",
+        editionDate: "2026-12-22",
+        provenance: "LEDGER PROVENANCE: ev-1",
+        hasSynthetic: false,
+        panels: [
+          { caption: "3 CANDIDATES ENTERED", bubbles: ["OPEN"] },
+          { caption: "SECOND BEAT", bubbles: ["A", "B"] },
+          { caption: "THIRD BEAT", bubbles: ["C"] },
+          { caption: "FOURTH BEAT", bubbles: ["D", "E"] },
+          { caption: "REVERTED AaKIaQdnv2", bubbles: ["REVERT"] },
+          { caption: "2 MERGED SAFELY", bubbles: ["DAWN"] },
+        ],
+      },
+      "3x2"
+    );
+    expect(vintageSvg).toContain("R.I.P.");
+    expect(vintageSvg).toContain("AaKIaQdn");
+    expect(vintageSvg).toContain("2/3 MERGED");
+    expect(vintageSvg).not.toContain("SIMULATED");
+    const vintageMobile = renderVintageComicSvg(
+      {
+        shiftId: "shift demo",
+        editionDate: "2026-12-22",
+        provenance: "LEDGER",
+        hasSynthetic: true,
+        panels: [
+          { caption: "A", bubbles: ["1"] },
+          { caption: "B", bubbles: ["2"] },
+          { caption: "C", bubbles: ["3"] },
+          { caption: "D", bubbles: ["4"] },
+          { caption: "E", bubbles: [] },
+          { caption: "VERY LONG CAPTION WORD BY WORD ".repeat(3), bubbles: ["6"] },
+        ],
+      },
+      "1x6"
+    );
+    expect(vintageMobile).toContain("SIMULATED");
+    expect(vintageMobile).toContain("EXTRA");
+
+    const nightComicSvg = renderVintageComicSvg(
+      {
+        shiftId: "night-test",
+        editionDate: "2026-12-22",
+        provenance: "LEDGER",
+        hasSynthetic: false,
+        panels: [
+          { caption: "3 CANDIDATES ENTERED", bubbles: ["OPEN"] },
+          { caption: "SECOND BEAT", bubbles: ["A"] },
+          { caption: "THIRD BEAT", bubbles: ["C"] },
+          { caption: "FOURTH BEAT", bubbles: ["D"] },
+          { caption: "FIFTH BEAT", bubbles: ["E"] },
+          { caption: "2 MERGED SAFELY", bubbles: ["2 MERGED"] },
+        ],
+      },
+      "3x2",
+      true
+    );
+    expect(nightComicSvg).toContain("#0f172a");
+    expect(nightComicSvg).toContain("#151e30");
+    const nightComicHtml = renderToStaticMarkup(
+      <ComicStrip reportData={buildReportData([])} nightEdition={true} />
+    );
+    expect(nightComicHtml).toContain("MIDNIGHT BROADSHEET INK EDITION");
+
+    const voiceUnavailableHtml = renderToStaticMarkup(
+      <VoiceBriefingPlayer reportData={buildReportData([])} speechAvailableOverride={false} />
+    );
+    expect(voiceUnavailableHtml).toContain("voice-briefing-section");
+    expect(voiceUnavailableHtml).toContain("Audio playback unavailable in this browser");
+    expect(voiceUnavailableHtml).not.toContain("voice-play-btn");
+    expect(voiceUnavailableHtml).toContain("voice-transcript-list");
+
+    const voiceAvailableHtml = renderToStaticMarkup(
+      <VoiceBriefingPlayer
+        reportData={buildReportData(loadFixtureEvents())}
+        speechAvailableOverride={true}
+        initialPlaybackState="playing"
+        initialActiveIndex={1}
+      />
+    );
+    expect(voiceAvailableHtml).toContain("voice-play-btn");
+    expect(voiceAvailableHtml).toContain("RESTART BRIEFING");
+    expect(voiceAvailableHtml).toContain("voice-pause-btn");
+    expect(voiceAvailableHtml).toContain("voice-stop-btn");
+    expect(voiceAvailableHtml).toContain("mnp-voice-row is-active");
+    expect(voiceAvailableHtml).toContain("SIMULATED");
+
+    const voicePausedHtml = renderToStaticMarkup(
+      <VoiceBriefingPlayer
+        reportData={buildReportData([])}
+        speechAvailableOverride={true}
+        initialPlaybackState="paused"
+      />
+    );
+    expect(voicePausedHtml).toContain("RESUME BRIEFING");
+    expect(resolveVoicePlayButtonLabel("idle")).toBe("PLAY BRIEFING");
+    expect(resolveVoicePlayButtonLabel("paused")).toBe("RESUME BRIEFING");
+    expect(resolveVoicePlayButtonLabel("playing")).toBe("RESTART BRIEFING");
+
+    let stoppedPrev = false;
+    let startedIdx = -1;
+    let resetCalls = 0;
+    const ctrl = beginVoicePlaybackSession({
+      lines: [],
+      previousController: {
+        pause: () => undefined,
+        resume: () => undefined,
+        stop: () => {
+          stoppedPrev = true;
+        },
+      },
+      playImpl: (_lines, cb) => {
+        cb.onLineStart?.(0);
+        cb.onDone?.();
+        return { pause: () => undefined, resume: () => undefined, stop: () => undefined };
+      },
+      onLineStart: (idx) => {
+        startedIdx = idx;
+      },
+      onReset: () => {
+        resetCalls += 1;
+      },
+    });
+    expect(ctrl).toBeDefined();
+    expect(stoppedPrev).toBe(true);
+    expect(startedIdx).toBe(0);
+    expect(resetCalls).toBe(1);
+
+    let mockState: "idle" | "playing" | "paused" = "idle";
+    let mockActive: number | null = null;
+    let mockCtrl: { pause: () => void; resume: () => void; stop: () => void } | null = null;
+    let resumed = false;
+    performVoiceControlAction({
+      action: "play",
+      speechAvailable: false,
+      playbackState: mockState,
+      lines: [],
+      controller: mockCtrl,
+      setController: (c) => { mockCtrl = c; },
+      setPlaybackState: (s) => { mockState = s; },
+      setActiveIndex: (i) => { mockActive = i; },
+    });
+    expect(mockState).toBe("idle");
+
+    performVoiceControlAction({
+      action: "play",
+      speechAvailable: true,
+      playbackState: mockState,
+      lines: [],
+      controller: mockCtrl,
+      playImpl: () => ({
+        pause: () => undefined,
+        resume: () => { resumed = true; },
+        stop: () => undefined,
+      }),
+      setController: (c) => { mockCtrl = c; },
+      setPlaybackState: (s) => { mockState = s; },
+      setActiveIndex: (i) => { mockActive = i; },
+    });
+    expect(mockState).toBe("playing");
+    expect(mockActive).toBe(0);
+
+    performVoiceControlAction({
+      action: "pause",
+      speechAvailable: true,
+      playbackState: mockState,
+      lines: [],
+      controller: mockCtrl,
+      setController: (c) => { mockCtrl = c; },
+      setPlaybackState: (s) => { mockState = s; },
+      setActiveIndex: (i) => { mockActive = i; },
+    });
+    expect(mockState).toBe("paused");
+
+    performVoiceControlAction({
+      action: "play",
+      speechAvailable: true,
+      playbackState: mockState,
+      lines: [],
+      controller: mockCtrl,
+      setController: (c) => { mockCtrl = c; },
+      setPlaybackState: (s) => { mockState = s; },
+      setActiveIndex: (i) => { mockActive = i; },
+    });
+    expect(resumed).toBe(true);
+    expect(mockState).toBe("playing");
+
+    performVoiceControlAction({
+      action: "stop",
+      speechAvailable: true,
+      playbackState: mockState,
+      lines: [],
+      controller: mockCtrl,
+      setController: (c) => { mockCtrl = c; },
+      setPlaybackState: (s) => { mockState = s; },
+      setActiveIndex: (i) => { mockActive = i; },
+    });
+    expect(mockState).toBe("idle");
+    expect(mockActive).toBeNull();
+  });
+
+  it("projects distinct real-time ledger scenes in CCTV blackout frames instead of static office.jpg", () => {
+    const events = [
+      {
+        v: 1 as const,
+        id: "cctv:shift_started",
+        seq: 1,
+        ts: "2026-12-21T01:00:00Z",
+        shiftId: "cctv-test",
+        agent: "shaka" as const,
+        type: "shift_started" as const,
+        message: "Shift started",
+      },
+      {
+        v: 1 as const,
+        id: "cctv:fix_started",
+        seq: 2,
+        ts: "2026-12-21T01:02:00Z",
+        shiftId: "cctv-test",
+        agent: "edison" as const,
+        type: "fix_started" as const,
+        issueKey: "VP-CCTV-1",
+        state: "FIXING" as const,
+        message: "Edison fixing VP-CCTV-1",
+      },
+      {
+        v: 1 as const,
+        id: "cctv:crash_1",
+        seq: 3,
+        ts: "2026-12-21T01:03:00Z",
+        shiftId: "cctv-test",
+        agent: "system" as const,
+        type: "crash_detected" as const,
+        issueKey: "VP-CCTV-1",
+        message: "Outage detected during step fix",
+        data: { step: "fix" },
+      },
+      {
+        v: 1 as const,
+        id: "cctv:step_verify",
+        seq: 4,
+        ts: "2026-12-21T01:04:00Z",
+        shiftId: "cctv-test",
+        agent: "pythagoras" as const,
+        type: "step_started" as const,
+        issueKey: "VP-CCTV-2",
+        message: "Step verify started",
+        data: { step: "verify" },
+      },
+      {
+        v: 1 as const,
+        id: "cctv:retry_2",
+        seq: 5,
+        ts: "2026-12-21T01:05:00Z",
+        shiftId: "cctv-test",
+        agent: "system" as const,
+        type: "step_retried_after_crash" as const,
+        issueKey: "VP-CCTV-2",
+        message: "Picked up VP-CCTV-2 at step verify (superstep 5) after crash",
+        data: { step: "verify" },
+      },
+    ];
+
+    const vm = buildMorningNewspaperViewModel({
+      report: generateMorningReport(events),
+      satellites: buildReportSatelliteCards(events, null),
+      sonarEvidence: null,
+      events,
+    });
+    expect(vm.cctvFrames).toHaveLength(2);
+    expect(vm.cctvFrames[0]?.seq).toBe(3);
+    expect(vm.cctvFrames[1]?.seq).toBe(5);
+    expect(vm.cctvFrames[0]?.cameraLabel).not.toBe(vm.cctvFrames[1]?.cameraLabel);
+    expect(vm.cctvFrames[0]?.isBlackout).toBe(true);
+    expect(vm.cctvFrames[1]?.isBlackout).toBe(false);
+    expect(vm.cctvFrames[0]?.actors).toHaveLength(6);
+
+    const html = renderToStaticMarkup(
+      <ReportScreen
+        events={events}
+        sonarEvidence={null}
+        satelliteNotes={null}
+        initialDeliveryPhase="delivered"
+      />
+    );
+    const cctvStart = html.indexOf('data-testid="cctv-frames"');
+    const cctvEnd = html.indexOf("</section>", cctvStart);
+    const cctvMarkup = html.slice(cctvStart, cctvEnd);
+    expect(cctvMarkup).toContain("cctv-stage");
+    expect(cctvMarkup).toContain("cctv-map");
+    expect(cctvMarkup).toContain("cctv-actor");
+    expect(cctvMarkup).toContain("./assets/office/office_full_map.png");
+    expect(cctvMarkup).not.toContain("./newspaper/office.jpg");
   });
 });

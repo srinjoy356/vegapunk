@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import type { ReportData } from "@vegapunk/report";
 import { ComicStrip } from "./ComicStrip.js";
+import { VoiceBriefingPlayer } from "./VoiceBriefingPlayer.js";
 import { splitRedactedSegments, type MorningNewspaperViewModel } from "./morningNewspaperModel.js";
 import { MORNING_NEWSPAPER_CSS } from "./morningNewspaperStyles.js";
 
@@ -125,7 +126,7 @@ export function MorningNewspaper({
             <b>{model.dispatchLabel}</b>
           </div>
           <nav>
-            {["Summary", "Comic", "Corrections", "Bouncer", "Wanted", "Lineup", "Failures", "Columnists"].map(
+            {["Summary", "Briefing", "Comic", "Corrections", "Bouncer", "Wanted", "Lineup", "Failures", "Columnists"].map(
               (label) => (
                 <a key={label} href={`#${label.toLowerCase()}`}>
                   {label.toUpperCase()}
@@ -305,12 +306,49 @@ export function MorningNewspaper({
                 <article
                   key={frame.id}
                   className="cctv-card"
-                  title={`Event: ${frame.id}`}
+                  title={`Event #${frame.seq}: ${frame.id}`}
                 >
                   <div className="cctv-frame">
-                    <img src={asset("office.jpg")} alt={frame.cameraLabel} />
+                    <div
+                      className="cctv-stage"
+                      style={{
+                        left: `${frame.panLeftPct}%`,
+                        top: `${frame.panTopPct}%`,
+                        width: `${frame.zoomPct}%`,
+                        height: `${frame.zoomPct}%`,
+                      }}
+                    >
+                      <img
+                        className="cctv-map"
+                        src={frame.mapSrc}
+                        alt={`${frame.cameraLabel} floor projection`}
+                      />
+                      {frame.isBlackout && <div className="cctv-blackout-tint" />}
+                      {frame.actors.map((actor) => (
+                        <div
+                          key={actor.id}
+                          className={`cctv-actor ${actor.isTarget ? "is-target" : ""}`}
+                          style={{
+                            left: `${actor.xPct}%`,
+                            top: `${actor.yPct}%`,
+                          }}
+                          title={`${actor.name} (${actor.status})`}
+                        >
+                          <img src={actor.spriteSrc} alt={actor.name} />
+                          {(actor.isTarget || actor.badge) && (
+                            <span className="cctv-actor-tag">
+                              {actor.badge ?? actor.name.toUpperCase()}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                     <span className="cctv-rec">
-                      {frame.cameraLabel} · {frame.time}
+                      ● {frame.cameraLabel} · {frame.time}
+                    </span>
+                    <span className="cctv-hud">
+                      SEQ #{frame.seq} · {frame.stepLabel.toUpperCase()}
+                      {frame.issueKey ? ` · ${frame.issueKey.slice(0, 12)}` : ""}
                     </span>
                     <div className="cctv-scan" />
                   </div>
@@ -520,7 +558,8 @@ export function MorningNewspaper({
           ))}
         </section>
 
-        {reportData && <ComicStrip reportData={reportData} />}
+        {reportData && <VoiceBriefingPlayer reportData={reportData} asset={asset} />}
+        {reportData && <ComicStrip reportData={reportData} nightEdition={nightEdition} />}
 
         <footer className="end">
           <b>MORNING NEWSPAPER</b>

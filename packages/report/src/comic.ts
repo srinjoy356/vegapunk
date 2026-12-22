@@ -80,7 +80,7 @@ function createPrng(seed: number): () => number {
   };
 }
 
-function pickTemplate<T>(shiftId: string, slot: string, pool: readonly T[]): T {
+export function pickTemplate<T>(shiftId: string, slot: string, pool: readonly T[]): T {
   const idx = hashSeed(`${shiftId}:${slot}`) % pool.length;
   return pool[idx]!;
 }
