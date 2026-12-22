@@ -1,4 +1,6 @@
-import type { IssueState, LedgerEvent } from "@vegapunk/contract";
+import type { LedgerEvent } from "@vegapunk/contract";
+import { buildReportData } from "./report-data.js";
+import { scrubReportText } from "./scrub.js";
 import type {
   FailureEntry,
   GateOutcomeSummary,
@@ -171,7 +173,7 @@ function normalizeFallbackLine(line: string): string {
  * checklist boilerplate from failure messages without complex backtracking regexes.
  */
 export function sanitizeFailureDetail(raw: string, maxChars = 260): string {
-  const normalized = raw.replaceAll("\r\n", "\n").trim();
+  const normalized = scrubReportText(raw).replaceAll("\r\n", "\n").trim();
   if (!normalized) {
     return "";
   }
@@ -244,11 +246,11 @@ function applyClaimedMetadata(ev: LedgerEvent, row: IssueOutcomeRow): void {
   const data = ev.data;
   if (data) {
     if (typeof data.rule === "string" && data.rule.trim()) row.rule = data.rule.trim();
-    if (typeof data.file === "string" && data.file.trim()) row.file = data.file.trim();
+    if (typeof data.file === "string" && data.file.trim()) row.file = scrubReportText(data.file.trim());
     if (typeof data.severity === "string" && data.severity.trim()) row.severity = data.severity.trim();
     if (typeof data.type === "string" && data.type.trim()) row.issueType = data.type.trim();
     if (typeof data.issueMessage === "string" && data.issueMessage.trim()) {
-      row.issueTitle = data.issueMessage.trim();
+      row.issueTitle = scrubReportText(data.issueMessage.trim());
     }
   }
   // Back-parse legacy format: "Shaka claimed <KEY> (<SEVERITY> <TYPE>)"
@@ -441,7 +443,7 @@ export function buildReportSummary(rawEvents: readonly LedgerEvent[]): MorningRe
     if (ev.issueKey) {
       const row = issues.get(ev.issueKey) ?? {
         issueKey: ev.issueKey,
-        finalState: (ev.state ?? "QUEUED") as IssueState,
+        finalState: ev.state ?? "QUEUED",
         debtMinutes: 0,
         costUsd: 0,
       };
@@ -822,7 +824,8 @@ export function generateMorningReport(
   rawEvents: readonly LedgerEvent[],
   options: MorningReportOptions = {}
 ): MorningReportOutput {
-  const s = buildReportSummary(rawEvents);
+  const reportData = buildReportData(rawEvents, options.sonarEvidence);
+  const s = reportData.summary;
   const simBanner = s.hasSynthetic
     ? "> **[SIMULATED]** Generated from synthetic ledger events.\n\n"
     : "";
@@ -1033,6 +1036,7 @@ export function generateMorningReport(
 
   return {
     summary: s,
+    reportData,
     markdown,
     html,
     discordMessage: discordLines.join("\n"),
