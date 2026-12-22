@@ -34,6 +34,10 @@ export interface TirionTargetConfig {
   providerProfile?: string;
   /** Optional Tirion Build model slug passed via `--build-base-model`. */
   model?: string;
+  /** Optional human-readable target label (e.g. `key-1`, `key-2`, `ollama`). */
+  label?: string;
+  /** Optional Tirion CLI `--config-set` name (e.g. `vegapunk_env`). */
+  configSet?: string;
   /** Optional model-provider-only env vars; GitHub/Sonar tokens are never forwarded. */
   modelEnv?: Record<string, string>;
   /** Estimated USD per 1M input/output tokens when provider returns null micros. */
@@ -45,8 +49,10 @@ export interface TirionFallbackEvent {
   attempt: number;
   fromProvider?: string;
   fromModel?: string;
+  fromLabel?: string;
   toProvider?: string;
   toModel?: string;
+  toLabel?: string;
   reason: string;
 }
 
@@ -56,11 +62,13 @@ export interface TirionFixerOptions extends TirionTargetConfig {
   baseArgs?: readonly string[];
   timeoutMs?: number;
   supervisorId?: string;
+  /** Ordered fallback targets tried sequentially if the primary fails. */
+  fallbackChain?: readonly TirionTargetConfig[];
   /** Optional fallback target (e.g. local Ollama) used automatically when primary fails. */
   fallback?: TirionTargetConfig;
   /** Keep using fallback target for subsequent fix() calls after a primary failure (default true). */
   stickyFallback?: boolean;
-  /** Optional hook invoked when Tirion switches from primary to fallback. */
+  /** Optional hook invoked when Tirion switches between provider/key targets. */
   onFallback?: (event: TirionFallbackEvent) => void;
 }
 
@@ -145,17 +153,64 @@ export function parseTirionResultJson(
 interface ResolvedTirionTarget {
   providerProfile?: string;
   model?: string;
+  label?: string;
+  configSet?: string;
   modelEnv: Record<string, string>;
   fallbackRateUsdPer1MTokens: number;
 }
 
 function formatTargetLabel(target: ResolvedTirionTarget): string {
   const provider = target.providerProfile || "default";
-  return target.model ? `${provider}/${target.model}` : provider;
+  const base = target.model ? `${provider}/${target.model}` : provider;
+  return target.label ? `${base} [${target.label}]` : base;
 }
 
 function targetsMatch(a: ResolvedTirionTarget, b: ResolvedTirionTarget): boolean {
-  return (a.providerProfile ?? "") === (b.providerProfile ?? "") && (a.model ?? "") === (b.model ?? "");
+  return (
+    (a.providerProfile ?? "") === (b.providerProfile ?? "") &&
+    (a.model ?? "") === (b.model ?? "") &&
+    (a.label ?? "") === (b.label ?? "") &&
+    (a.configSet ?? "") === (b.configSet ?? "") &&
+    (a.modelEnv.NVIDIA_API_KEY ?? "") === (b.modelEnv.NVIDIA_API_KEY ?? "")
+  );
+}
+
+function buildResolvedTargets(
+  options: TirionFixerOptions,
+  primaryEnv: Record<string, string>,
+  primaryRate: number
+): ResolvedTirionTarget[] {
+  const resolveTarget = (cfg: TirionTargetConfig, isPrimary: boolean): ResolvedTirionTarget => {
+    const mergedEnv = isPrimary
+      ? primaryEnv
+      : filterSafeModelEnv({
+          ...primaryEnv,
+          ...(cfg.modelEnv ?? {}),
+        });
+    const defaultRate = cfg.providerProfile === "ollama" ? 0 : primaryRate;
+    return {
+      providerProfile: cfg.providerProfile,
+      model: cfg.model,
+      label: cfg.label,
+      configSet: cfg.configSet ?? (isPrimary ? undefined : options.configSet),
+      modelEnv: mergedEnv,
+      fallbackRateUsdPer1MTokens: cfg.fallbackRateUsdPer1MTokens ?? defaultRate,
+    };
+  };
+
+  const candidates: ResolvedTirionTarget[] = [
+    resolveTarget(options, true),
+    ...(options.fallbackChain ?? []).map((item) => resolveTarget(item, false)),
+    ...(options.fallback ? [resolveTarget(options.fallback, false)] : []),
+  ];
+
+  const deduped: ResolvedTirionTarget[] = [];
+  for (const candidate of candidates) {
+    if (!deduped.some((existing) => targetsMatch(existing, candidate))) {
+      deduped.push(candidate);
+    }
+  }
+  return deduped;
 }
 
 /**
@@ -167,11 +222,11 @@ export class TirionFixerAdapter implements FixerPort {
   private readonly baseArgs: readonly string[];
   private readonly timeoutMs: number;
   private readonly primaryTarget: ResolvedTirionTarget;
-  private readonly fallbackTarget?: ResolvedTirionTarget;
+  private readonly targets: readonly ResolvedTirionTarget[];
   private readonly stickyFallback: boolean;
   private readonly onFallback?: (event: TirionFallbackEvent) => void;
   private readonly supervisor: SubagentSupervisor;
-  private switchedToFallback = false;
+  private activeTargetIndex = 0;
 
   constructor(options: TirionFixerOptions) {
     this.command = options.command ?? "tirion";
@@ -179,30 +234,16 @@ export class TirionFixerAdapter implements FixerPort {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIRION_TIMEOUT_MS;
     const primaryEnv = filterSafeModelEnv(options.modelEnv ?? {});
     const primaryRate = options.fallbackRateUsdPer1MTokens ?? 0.5;
-    this.primaryTarget = {
+    const resolvedTargets = buildResolvedTargets(options, primaryEnv, primaryRate);
+    this.primaryTarget = resolvedTargets[0] ?? {
       providerProfile: options.providerProfile,
       model: options.model,
+      label: options.label,
+      configSet: options.configSet,
       modelEnv: primaryEnv,
       fallbackRateUsdPer1MTokens: primaryRate,
     };
-
-    if (options.fallback) {
-      const candidate: ResolvedTirionTarget = {
-        providerProfile: options.fallback.providerProfile,
-        model: options.fallback.model,
-        modelEnv: filterSafeModelEnv({
-          ...primaryEnv,
-          ...(options.fallback.modelEnv ?? {}),
-        }),
-        fallbackRateUsdPer1MTokens:
-          options.fallback.fallbackRateUsdPer1MTokens ??
-          (options.fallback.providerProfile === "ollama" ? 0 : primaryRate),
-      };
-      if (!targetsMatch(this.primaryTarget, candidate)) {
-        this.fallbackTarget = candidate;
-      }
-    }
-
+    this.targets = resolvedTargets.length > 0 ? resolvedTargets : [this.primaryTarget];
     this.stickyFallback = options.stickyFallback ?? true;
     this.onFallback = options.onFallback;
 
@@ -219,13 +260,23 @@ export class TirionFixerAdapter implements FixerPort {
     });
   }
 
+  private targetAt(index: number): ResolvedTirionTarget {
+    return this.targets[index] ?? this.primaryTarget;
+  }
+
   /** Reports which Tirion provider/model target is currently active for subsequent runs. */
-  getActiveProvider(): { providerProfile?: string; model?: string; switchedToFallback: boolean } {
-    const active = this.switchedToFallback && this.fallbackTarget ? this.fallbackTarget : this.primaryTarget;
+  getActiveProvider(): {
+    providerProfile?: string;
+    model?: string;
+    label?: string;
+    switchedToFallback: boolean;
+  } {
+    const active = this.targetAt(this.activeTargetIndex);
     return {
       providerProfile: active.providerProfile,
       model: active.model,
-      switchedToFallback: this.switchedToFallback,
+      ...(active.label ? { label: active.label } : {}),
+      switchedToFallback: this.activeTargetIndex > 0,
     };
   }
 
@@ -249,7 +300,7 @@ export class TirionFixerAdapter implements FixerPort {
     },
     target: ResolvedTirionTarget,
     prompt: string,
-    useFallbackSuffix = false
+    targetIndex = 0
   ): Promise<FixerResult> {
     const timeoutSec = Math.max(30, Math.floor(this.timeoutMs / 1000));
     const useEnvProviderProfile = target.providerProfile === "ollama";
@@ -257,6 +308,7 @@ export class TirionFixerAdapter implements FixerPort {
       this.baseArgs.length > 0
         ? [...this.baseArgs]
         : [
+            ...(target.configSet ? ["--config-set", target.configSet] : []),
             "-C",
             req.worktree,
             ...(target.providerProfile && !useEnvProviderProfile
@@ -277,15 +329,21 @@ export class TirionFixerAdapter implements FixerPort {
             "-",
           ];
 
-    const effectiveEnv = { ...target.modelEnv };
+    const effectiveEnv: Record<string, string> = {
+      TIRION_MEMORY_ENABLED: "false",
+      TIRION_MEMORY_AUTO_SAVE: "false",
+      ...target.modelEnv,
+    };
     if (useEnvProviderProfile) {
       effectiveEnv.TIRION_BUILD_PROVIDER_PROFILE = "ollama";
+      delete effectiveEnv.NVIDIA_API_KEY;
     } else {
       delete effectiveEnv.TIRION_BUILD_PROVIDER_PROFILE;
     }
 
+    const idSuffix = targetIndex > 0 ? `-fallback-${targetIndex}` : "";
     const profile = createShellSubagentProfile({
-      id: `edison-tirion-${req.issue.key}${useFallbackSuffix ? "-fallback" : ""}`,
+      id: `edison-tirion-${req.issue.key}${idSuffix}`,
       name: "Edison Tirion Fixer",
       command: this.command,
       args,
@@ -344,6 +402,30 @@ export class TirionFixerAdapter implements FixerPort {
     };
   }
 
+  private async runTargetSafe(
+    req: {
+      issue: SonarIssue;
+      worktree: string;
+      attempt: number;
+      feedback?: string;
+    },
+    target: ResolvedTirionTarget,
+    prompt: string,
+    targetIndex: number
+  ): Promise<FixerResult> {
+    try {
+      return await this.runTarget(req, target, prompt, targetIndex);
+    } catch (err) {
+      return {
+        ok: false,
+        summary: err instanceof Error ? err.message : String(err),
+        costUsd: 0,
+        providerProfile: target.providerProfile,
+        model: target.model,
+      };
+    }
+  }
+
   async fix(req: {
     issue: SonarIssue;
     worktree: string;
@@ -351,59 +433,74 @@ export class TirionFixerAdapter implements FixerPort {
     feedback?: string;
   }): Promise<FixerResult> {
     const prompt = buildTirionPrompt(req.issue, req.attempt, req.worktree, req.feedback);
-    const useStickyFallback = this.switchedToFallback && Boolean(this.fallbackTarget);
-    const initialTarget =
-      useStickyFallback && this.fallbackTarget ? this.fallbackTarget : this.primaryTarget;
+    const startIdx = this.stickyFallback ? this.activeTargetIndex : 0;
+    const firstTarget = this.targetAt(startIdx);
+    let totalCost = 0;
+    let firstFailureReason = "";
+    let lastResult: FixerResult | undefined;
 
-    let initialResult: FixerResult;
-    try {
-      initialResult = await this.runTarget(req, initialTarget, prompt, useStickyFallback);
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      initialResult = {
-        ok: false,
-        summary: reason,
-        costUsd: 0,
-        providerProfile: initialTarget.providerProfile,
-        model: initialTarget.model,
-      };
+    for (let idx = startIdx; idx < this.targets.length; idx += 1) {
+      const target = this.targetAt(idx);
+      if (idx > startIdx && lastResult) {
+        const prevTarget = this.targetAt(idx - 1);
+        const reason = lastResult.summary || "Primary Tirion provider failed";
+        if (!firstFailureReason) {
+          firstFailureReason = reason;
+        }
+        const fromLabel = formatTargetLabel(prevTarget);
+        const toLabel = formatTargetLabel(target);
+        console.error(
+          `[vegapunk tirion] Target (${fromLabel}) failed for ${req.issue.key} attempt ${req.attempt}: ${reason}. Switching automatically to (${toLabel}).`
+        );
+        if (this.stickyFallback) {
+          this.activeTargetIndex = idx;
+        }
+        this.onFallback?.({
+          issueKey: req.issue.key,
+          attempt: req.attempt,
+          fromProvider: prevTarget.providerProfile,
+          fromModel: prevTarget.model,
+          fromLabel: prevTarget.label,
+          toProvider: target.providerProfile,
+          toModel: target.model,
+          toLabel: target.label,
+          reason,
+        });
+      }
+
+      const result = await this.runTargetSafe(req, target, prompt, idx);
+      totalCost += result.costUsd ?? 0;
+      lastResult = result;
+
+      if (result.ok) {
+        const usedFallback = idx > 0;
+        const switchedThisCall = idx > startIdx;
+        const summary = switchedThisCall
+          ? `[fallback ${formatTargetLabel(firstTarget)} -> ${formatTargetLabel(target)}: ${firstFailureReason}] ${result.summary}`
+          : result.summary;
+        return {
+          ...result,
+          costUsd: Number(totalCost.toFixed(6)),
+          ...(usedFallback ? { usedFallback: true } : {}),
+          summary,
+        };
+      }
     }
 
-    if (initialResult.ok || useStickyFallback || !this.fallbackTarget) {
-      return useStickyFallback
-        ? { ...initialResult, usedFallback: true }
-        : initialResult;
-    }
-
-    const fromLabel = formatTargetLabel(this.primaryTarget);
-    const toLabel = formatTargetLabel(this.fallbackTarget);
-    const reason = initialResult.summary || "Primary Tirion provider failed";
-    console.error(
-      `[vegapunk tirion] Primary target (${fromLabel}) failed for ${req.issue.key} attempt ${req.attempt}: ${reason}. Switching automatically to fallback (${toLabel}).`
-    );
-
-    if (this.stickyFallback) {
-      this.switchedToFallback = true;
-    }
-    this.onFallback?.({
-      issueKey: req.issue.key,
-      attempt: req.attempt,
-      fromProvider: this.primaryTarget.providerProfile,
-      fromModel: this.primaryTarget.model,
-      toProvider: this.fallbackTarget.providerProfile,
-      toModel: this.fallbackTarget.model,
-      reason,
-    });
-
-    const fallbackResult = await this.runTarget(req, this.fallbackTarget, prompt, true);
-    const combinedCost = Number(
-      ((initialResult.costUsd ?? 0) + (fallbackResult.costUsd ?? 0)).toFixed(6)
-    );
+    const lastTarget = this.targetAt(this.targets.length - 1);
+    const fallbackSummary =
+      firstFailureReason && this.targets.length > 1 && lastResult
+        ? `[fallback ${formatTargetLabel(firstTarget)} -> ${formatTargetLabel(lastTarget)}: ${firstFailureReason}] ${lastResult.summary}`
+        : lastResult?.summary ?? "All Tirion targets failed";
     return {
-      ...fallbackResult,
-      costUsd: combinedCost,
-      usedFallback: true,
-      summary: `[fallback ${fromLabel} -> ${toLabel}: ${reason}] ${fallbackResult.summary}`,
+      ...(lastResult ?? {
+        ok: false,
+        summary: fallbackSummary,
+        costUsd: 0,
+      }),
+      costUsd: Number(totalCost.toFixed(6)),
+      ...(startIdx > 0 || this.targets.length > 1 ? { usedFallback: this.activeTargetIndex > 0 } : {}),
+      summary: fallbackSummary,
     };
   }
 }

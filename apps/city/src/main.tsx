@@ -140,7 +140,7 @@ function App() {
 
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
+    const refreshProvider = async () => {
       try {
         const res = await fetch("./api/provider", { cache: "no-store" });
         const ct = res.headers.get("content-type") ?? "";
@@ -152,11 +152,21 @@ function App() {
       } catch {
         // Static replay mode has no /api/provider endpoint
       }
-    })();
+    };
+    void refreshProvider();
+    if (streamMode !== "live") {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const id = window.setInterval(() => {
+      void refreshProvider();
+    }, 4000);
     return () => {
       cancelled = true;
+      window.clearInterval(id);
     };
-  }, []);
+  }, [streamMode, allEvents.length]);
 
   const handleToggleProvider = async () => {
     if (!providerState || providerBusy) return;
@@ -692,16 +702,21 @@ function App() {
         <div className="vp-header-right" style={{ fontSize: 12 }}>
           {providerState && (() => {
             const badge = formatProviderBadge(providerState);
-            const fallbackHint =
-              providerState.provider === "nvidia"
-                ? " · Auto-fallback: OLLAMA qwen3.5:9b"
-                : "";
+            let fallbackHint = "";
+            if (providerState.switchedByFallback && providerState.provider === "ollama") {
+              fallbackHint = " · Active via automatic fallback";
+            } else if (providerState.switchedByFallback && providerState.activeKeyLabel) {
+              fallbackHint = ` · Using ${providerState.activeKeyLabel} (auto-fallback)`;
+            } else if (providerState.provider === "nvidia") {
+              fallbackHint = " · Auto-fallback: NVIDIA keys 1→2→3 → OLLAMA qwen3.5:9b";
+            }
             return (
               <button
                 type="button"
                 data-testid="provider-toggle-btn"
                 data-provider={providerState.provider}
                 data-model={providerState.model}
+                data-fallback={providerState.switchedByFallback ? "true" : "false"}
                 disabled={providerBusy}
                 onClick={() => {
                   void handleToggleProvider();

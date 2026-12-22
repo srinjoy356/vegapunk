@@ -564,6 +564,197 @@ process.stdout.write(JSON.stringify({
       fallbackAdapter.dispose();
     }
   });
+
+  it("rotates through all 3 NVIDIA keys in priority order before falling back to Ollama last", async () => {
+    const dir = makeTempDir("vp-edison-chain-");
+    const wt = makeTempDir("vp-edison-chain-wt-");
+    interface TraceAttempt {
+      profile: string;
+      key: string;
+      mem: string;
+      autoSave: string;
+    }
+    const fallbackEvents: Array<{ fromLabel?: string; toLabel?: string; toProvider?: string }> = [];
+
+    const chainJs = join(dir, "mock-tirion-chain.mjs");
+    writeFileSync(
+      chainJs,
+      `
+import { appendFileSync } from "node:fs";
+const entry = {
+  profile: process.env.TIRION_BUILD_PROVIDER_PROFILE || "openai_compatible",
+  key: process.env.NVIDIA_API_KEY || "",
+  mem: process.env.TIRION_MEMORY_ENABLED || "",
+  autoSave: process.env.TIRION_MEMORY_AUTO_SAVE || "",
+};
+appendFileSync(${JSON.stringify(join(dir, "trace.jsonl"))}, JSON.stringify(entry) + "\\n");
+if (entry.profile !== "ollama" && entry.key !== "nvapi-valid-test-3") {
+  process.stderr.write("429 key rate limited: " + entry.key);
+  process.exit(1);
+}
+process.stdout.write(JSON.stringify({
+  schema_version: 1,
+  session_id: "sess_chain",
+  outcome: { status: "completed" },
+  final_text: "ok via " + (entry.profile === "ollama" ? "ollama" : entry.key),
+  usage: { turn: { input_tokens: 50, output_tokens: 10, estimated_usd_micros: 0 } }
+}));
+`,
+      "utf8"
+    );
+
+    const adapterWithKey3Working = new TirionFixerAdapter({
+      stateDir: dir,
+      command: process.execPath,
+      baseArgs: [chainJs],
+      providerProfile: "openai_compatible",
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+      label: "nvidia-key-1",
+      modelEnv: { NVIDIA_API_KEY: "nvapi-bad-1" },
+      fallbackChain: [
+        {
+          providerProfile: "openai_compatible",
+          model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+          label: "nvidia-key-2",
+          modelEnv: { NVIDIA_API_KEY: "nvapi-bad-2" },
+        },
+        {
+          providerProfile: "openai_compatible",
+          model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+          label: "nvidia-key-3",
+          modelEnv: { NVIDIA_API_KEY: "nvapi-valid-test-3" },
+        },
+        {
+          providerProfile: "ollama",
+          model: "qwen3.5:9b",
+          label: "ollama",
+        },
+      ],
+      onFallback: (ev) => fallbackEvents.push(ev),
+      timeoutMs: 30_000,
+    });
+
+    try {
+      const res = await adapterWithKey3Working.fix({
+        issue: {
+          key: "VP-CHAIN-1",
+          rule: "ts:S1481",
+          type: "CODE_SMELL",
+          severity: "MINOR",
+          file: "src/a.ts",
+          message: "unused",
+          effortMinutes: 5,
+        },
+        worktree: wt,
+        attempt: 1,
+      });
+      expect(res.ok).toBe(true);
+      expect(res.providerProfile).toBe("openai_compatible");
+      expect(res.summary).toContain("ok via nvapi-valid-test-3");
+      expect(fallbackEvents.map((e) => `${e.fromLabel}->${e.toLabel}`)).toEqual([
+        "nvidia-key-1->nvidia-key-2",
+        "nvidia-key-2->nvidia-key-3",
+      ]);
+      expect(adapterWithKey3Working.getActiveProvider().label).toBe("nvidia-key-3");
+    } finally {
+      adapterWithKey3Working.dispose();
+    }
+
+    const traceLines = readFileSync(join(dir, "trace.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as TraceAttempt);
+    expect(traceLines.map((t) => `${t.profile}:${t.key}`)).toEqual([
+      "openai_compatible:nvapi-bad-1",
+      "openai_compatible:nvapi-bad-2",
+      "openai_compatible:nvapi-valid-test-3",
+    ]);
+    expect(traceLines.every((t) => t.mem === "false" && t.autoSave === "false")).toBe(true);
+
+    // Now fail all 3 NVIDIA keys -> Ollama must be invoked strictly 4th (last).
+    const allFailDir = makeTempDir("vp-edison-chain-allfail-");
+    const allFailEvents: string[] = [];
+    const allFailJs = join(allFailDir, "mock-allfail.mjs");
+    writeFileSync(
+      allFailJs,
+      `
+import { appendFileSync } from "node:fs";
+const p = process.env.TIRION_BUILD_PROVIDER_PROFILE || "openai_compatible";
+const k = process.env.NVIDIA_API_KEY || "";
+appendFileSync(${JSON.stringify(join(allFailDir, "trace2.jsonl"))}, p + ":" + k + "\\n");
+if (p !== "ollama") {
+  process.stderr.write("403 key failed " + k);
+  process.exit(1);
+}
+process.stdout.write(JSON.stringify({
+  schema_version: 1,
+  session_id: "sess_ollama_last",
+  outcome: { status: "completed" },
+  final_text: "fixed via ollama last",
+  usage: { turn: { input_tokens: 40, output_tokens: 8, estimated_usd_micros: 0 } }
+}));
+`,
+      "utf8"
+    );
+
+    const adapterAllFail = new TirionFixerAdapter({
+      stateDir: allFailDir,
+      command: process.execPath,
+      baseArgs: [allFailJs],
+      providerProfile: "openai_compatible",
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+      label: "nvidia-key-1",
+      modelEnv: { NVIDIA_API_KEY: "nvapi-fail-1" },
+      fallbackChain: [
+        { providerProfile: "openai_compatible", model: "nvidia/nemotron-3.5-lightning-30b-a3b", label: "nvidia-key-2", modelEnv: { NVIDIA_API_KEY: "nvapi-fail-2" } },
+        { providerProfile: "openai_compatible", model: "nvidia/nemotron-3.5-lightning-30b-a3b", label: "nvidia-key-3", modelEnv: { NVIDIA_API_KEY: "nvapi-fail-3" } },
+        { providerProfile: "ollama", model: "qwen3.5:9b", label: "ollama" },
+      ],
+      onFallback: (ev) => allFailEvents.push(`${ev.fromLabel}->${ev.toLabel}`),
+      timeoutMs: 30_000,
+    });
+
+    try {
+      const res2 = await adapterAllFail.fix({
+        issue: {
+          key: "VP-CHAIN-2",
+          rule: "ts:S1481",
+          type: "CODE_SMELL",
+          severity: "MINOR",
+          file: "src/b.ts",
+          message: "unused",
+          effortMinutes: 5,
+        },
+        worktree: wt,
+        attempt: 1,
+      });
+      expect(res2.ok).toBe(true);
+      expect(res2.usedFallback).toBe(true);
+      expect(res2.providerProfile).toBe("ollama");
+      expect(res2.summary).toContain("fixed via ollama last");
+      expect(allFailEvents).toEqual([
+        "nvidia-key-1->nvidia-key-2",
+        "nvidia-key-2->nvidia-key-3",
+        "nvidia-key-3->ollama",
+      ]);
+      expect(adapterAllFail.getActiveProvider()).toEqual({
+        providerProfile: "ollama",
+        model: "qwen3.5:9b",
+        label: "ollama",
+        switchedToFallback: true,
+      });
+    } finally {
+      adapterAllFail.dispose();
+    }
+
+    const trace2 = readFileSync(join(allFailDir, "trace2.jsonl"), "utf8").trim().split("\n");
+    expect(trace2).toEqual([
+      "openai_compatible:nvapi-fail-1",
+      "openai_compatible:nvapi-fail-2",
+      "openai_compatible:nvapi-fail-3",
+      "ollama:",
+    ]);
+  });
 });
 
 describe("core: VegapunkDaemon", () => {

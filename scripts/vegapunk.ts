@@ -197,10 +197,11 @@ export async function writeMorningReportFiles(
     before || after ? { ...(before ? { before } : {}), ...(after ? { after } : {}) } : undefined;
 
   let satelliteNotes: Awaited<ReturnType<typeof generateSatelliteNotesWithOmega>> | undefined;
-  if (options.withOmegaNotes && process.env.NVIDIA_API_KEY) {
+  const omegaApiKey = resolvePrimaryNvidiaApiKey(process.env);
+  if (options.withOmegaNotes && omegaApiKey) {
     const summary = buildReportSummary(events);
     satelliteNotes = await generateSatelliteNotesWithOmega(summary, {
-      apiKey: process.env.NVIDIA_API_KEY,
+      apiKey: omegaApiKey,
       model: process.env.OMEGA_MODEL?.replace(/^nvidia:/, ""),
     });
   }
@@ -372,6 +373,44 @@ function resolveTirionCommand(env: Readonly<Record<string, string | undefined>>)
   return "tirion";
 }
 
+export interface NamedNvidiaKey {
+  label: string;
+  apiKey: string;
+}
+
+/**
+ * Resolves configured NVIDIA API keys in strict priority order:
+ * `NVIDIA_API_KEY_1` -> `NVIDIA_API_KEY_2` -> `NVIDIA_API_KEY_3` -> `NVIDIA_API_KEY`.
+ */
+export function resolveNvidiaApiKeys(
+  env: Readonly<Record<string, string | undefined>>
+): NamedNvidiaKey[] {
+  const candidates: Array<[string, string | undefined]> = [
+    ["key-1", env.NVIDIA_API_KEY_1],
+    ["key-2", env.NVIDIA_API_KEY_2],
+    ["key-3", env.NVIDIA_API_KEY_3],
+    ["default", env.NVIDIA_API_KEY],
+  ];
+  const seen = new Set<string>();
+  const out: NamedNvidiaKey[] = [];
+  for (const [label, raw] of candidates) {
+    const trimmed = raw?.trim();
+    if (!trimmed || seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    out.push({ label, apiKey: trimmed });
+  }
+  return out;
+}
+
+/** Returns the highest-priority NVIDIA API key for Omega & report LLM calls. */
+export function resolvePrimaryNvidiaApiKey(
+  env: Readonly<Record<string, string | undefined>>
+): string | undefined {
+  return resolveNvidiaApiKeys(env)[0]?.apiKey;
+}
+
 function collectExtraSecrets(
   env: Readonly<Record<string, string | undefined>>
 ): string[] {
@@ -379,7 +418,7 @@ function collectExtraSecrets(
     env.SONAR_TOKEN,
     env.TARGET_GITHUB_TOKEN,
     env.GITHUB_TOKEN,
-    env.NVIDIA_API_KEY,
+    ...resolveNvidiaApiKeys(env).map((entry) => entry.apiKey),
     env.OLLAMA_API_KEY,
     env.TIRION_VORTEX_TOKEN,
     env.SLACK_BOT_TOKEN,
@@ -521,6 +560,164 @@ export function resolveShiftFallbackTarget(
   return undefined;
 }
 
+export interface ShiftTargetChainResult {
+  primary: {
+    providerProfile: string;
+    model?: string;
+    label: string;
+    configSet?: string;
+    modelEnv: Record<string, string>;
+  };
+  fallbackChain: Array<{
+    providerProfile: string;
+    model?: string;
+    label: string;
+    configSet?: string;
+    modelEnv: Record<string, string>;
+  }>;
+}
+
+/** Detects Tirion `vegapunk_env` config set when present in local Tirion settings (or `TIRION_CONFIG_SET`). */
+export function resolveTirionConfigSet(
+  env: Readonly<Record<string, string | undefined>>
+): string | undefined {
+  if (env.TIRION_CONFIG_SET !== undefined) {
+    return env.TIRION_CONFIG_SET.trim() || undefined;
+  }
+  const candidates = [
+    ...(env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, "Tirion", "config", "user-settings.toml")] : []),
+    ...(env.XDG_CONFIG_HOME ? [join(env.XDG_CONFIG_HOME, "tirion", "user-settings.toml")] : []),
+    join(homedir(), ".config", "tirion", "user-settings.toml"),
+  ];
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) {
+      continue;
+    }
+    try {
+      const content = readFileSync(candidate, "utf8");
+      if (/\[config_sets\.vegapunk_env(?:\]|\.)/.test(content)) {
+        return "vegapunk_env";
+      }
+    } catch {
+      // Ignore unreadable user settings and fall back to default Tirion config.
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Builds the ordered Tirion target failover chain:
+ * When running NVIDIA primary: key-1 -> key-2 -> key-3 -> Ollama (strictly last).
+ * When running Ollama primary: Ollama (-> NVIDIA keys only if explicitly requested).
+ */
+export function resolveShiftTargetChain(
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+  configSet?: string
+): ShiftTargetChainResult {
+  const sharedEnv: Record<string, string> = {
+    ...(env.OLLAMA_API_KEY ? { OLLAMA_API_KEY: env.OLLAMA_API_KEY } : {}),
+    ...(env.OLLAMA_HOST ? { OLLAMA_HOST: env.OLLAMA_HOST } : {}),
+    ...(env.LOCALAPPDATA ? { LOCALAPPDATA: env.LOCALAPPDATA } : {}),
+    ...(env.TIRION_BUILD_PROVIDER_PROFILE
+      ? { TIRION_BUILD_PROVIDER_PROFILE: env.TIRION_BUILD_PROVIDER_PROFILE }
+      : {}),
+  };
+
+  const activeProfile = env.TIRION_PROVIDER_PROFILE?.trim() || DEFAULT_NVIDIA_PROFILE;
+  const activeIsOllama = activeProfile === "ollama";
+  const nvidiaKeys = resolveNvidiaApiKeys(env);
+  const nvidiaModel = activeIsOllama
+    ? env.TIRION_FALLBACK_MODEL?.trim() || DEFAULT_NVIDIA_MODEL
+    : env.TIRION_MODEL?.trim() || DEFAULT_NVIDIA_MODEL;
+  const fallbackTarget = resolveShiftFallbackTarget(args, env);
+
+  const buildNvidiaTargets = (): ShiftTargetChainResult["fallbackChain"] =>
+    nvidiaKeys.length > 0
+      ? nvidiaKeys.map((entry) => ({
+          providerProfile: activeIsOllama ? DEFAULT_NVIDIA_PROFILE : activeProfile,
+          model: nvidiaModel,
+          label: `nvidia-${entry.label}`,
+          ...(configSet ? { configSet } : {}),
+          modelEnv: { ...sharedEnv, NVIDIA_API_KEY: entry.apiKey },
+        }))
+      : [
+          {
+            providerProfile: activeIsOllama ? DEFAULT_NVIDIA_PROFILE : activeProfile,
+            model: nvidiaModel,
+            label: "nvidia-default",
+            ...(configSet ? { configSet } : {}),
+            modelEnv: { ...sharedEnv },
+          },
+        ];
+
+  if (activeIsOllama) {
+    const primary = {
+      providerProfile: "ollama",
+      model: env.TIRION_MODEL?.trim() || DEFAULT_OLLAMA_MODEL,
+      label: "ollama",
+      ...(configSet ? { configSet } : {}),
+      modelEnv: { ...sharedEnv },
+    };
+    const fallbackChain = fallbackTarget?.providerProfile === DEFAULT_NVIDIA_PROFILE
+      ? buildNvidiaTargets()
+      : [];
+    return { primary, fallbackChain };
+  }
+
+  const nvidiaTargets = buildNvidiaTargets();
+  const [primary, ...extraNvidiaTargets] = nvidiaTargets;
+  const fallbackChain = [...extraNvidiaTargets];
+  if (fallbackTarget) {
+    fallbackChain.push({
+      providerProfile: fallbackTarget.providerProfile,
+      model: fallbackTarget.model,
+      label: fallbackTarget.providerProfile === "ollama" ? "ollama" : "fallback",
+      ...(configSet ? { configSet } : {}),
+      modelEnv: { ...sharedEnv },
+    });
+  }
+  return { primary, fallbackChain };
+}
+
+export interface ActiveProviderRuntimePayload {
+  provider: TirionProviderChoice;
+  profile: string;
+  model: string;
+  ollamaHost: string;
+  switchedByFallback: boolean;
+  activeKeyLabel?: string;
+  reason?: string;
+  updatedAt: string;
+}
+
+export function activeProviderFilePath(repoRoot: string): string {
+  return join(repoRoot, ".vegapunk", "active-provider.json");
+}
+
+/** Records runtime provider failover so the Egghead City UI header updates automatically. */
+export function writeActiveProviderRuntimeState(
+  repoRoot: string,
+  payload: Omit<ActiveProviderRuntimePayload, "updatedAt">
+): string {
+  const targetPath = activeProviderFilePath(repoRoot);
+  mkdirSync(dirname(targetPath), { recursive: true });
+  const body: ActiveProviderRuntimePayload = {
+    ...payload,
+    updatedAt: new Date().toISOString(),
+  };
+  writeFileSync(targetPath, `${JSON.stringify(body, null, 2)}\n`, "utf8");
+  return targetPath;
+}
+
+/** Clears runtime failover override when starting a fresh shift or manually switching provider. */
+export function clearActiveProviderRuntimeState(repoRoot: string): void {
+  const targetPath = activeProviderFilePath(repoRoot);
+  if (existsSync(targetPath)) {
+    rmSync(targetPath, { force: true });
+  }
+}
+
 /** Switches or inspects the active Tirion model provider (`ollama` vs `nvidia`) in `.env`. */
 export function runProviderCommand(
   args: readonly string[],
@@ -561,7 +758,7 @@ export function runProviderCommand(
             fallbackModel: fallbackTarget.model,
           }
         : {}),
-      nvidiaApiKeyConfigured: Boolean(diskEnv.NVIDIA_API_KEY?.trim()),
+      nvidiaApiKeyConfigured: resolveNvidiaApiKeys(diskEnv).length > 0,
       ollamaApiKeyConfigured: Boolean(diskEnv.OLLAMA_API_KEY?.trim()),
     };
     console.log(JSON.stringify(status, null, 2));
@@ -603,6 +800,7 @@ export function runProviderCommand(
     ...(preset.provider === "ollama" ? { OLLAMA_HOST: preset.ollamaHost } : {}),
   });
   writeFileSync(envPath, nextRaw, "utf8");
+  clearActiveProviderRuntimeState(repoRoot);
 
   const result = {
     action: "provider",
@@ -890,25 +1088,41 @@ export async function runRealShiftCommand(
   }
 
   let tirionAdapter: TirionFixerAdapter | undefined;
+  if (!overrides.ports) {
+    clearActiveProviderRuntimeState(repoRoot);
+  }
   const ports: PortBundle = overrides.ports
     ? overrides.ports
     : (() => {
-        const fallbackTarget = resolveShiftFallbackTarget(args, env);
+        const configSet = resolveTirionConfigSet(env);
+        const targetChain = resolveShiftTargetChain(args, env, configSet);
+        const ollamaHost = env.OLLAMA_HOST?.trim() || DEFAULT_OLLAMA_HOST;
         tirionAdapter = new TirionFixerAdapter({
           stateDir,
           command: resolveTirionCommand(env),
           timeoutMs: policy.budget.tirionTimeoutMs,
-          model: env.TIRION_MODEL,
-          providerProfile: env.TIRION_PROVIDER_PROFILE,
-          ...(fallbackTarget ? { fallback: fallbackTarget } : {}),
-          modelEnv: {
-            ...(env.NVIDIA_API_KEY ? { NVIDIA_API_KEY: env.NVIDIA_API_KEY } : {}),
-            ...(env.OLLAMA_API_KEY ? { OLLAMA_API_KEY: env.OLLAMA_API_KEY } : {}),
-            ...(env.OLLAMA_HOST ? { OLLAMA_HOST: env.OLLAMA_HOST } : {}),
-            ...(env.LOCALAPPDATA ? { LOCALAPPDATA: env.LOCALAPPDATA } : {}),
-            ...(env.TIRION_BUILD_PROVIDER_PROFILE
-              ? { TIRION_BUILD_PROVIDER_PROFILE: env.TIRION_BUILD_PROVIDER_PROFILE }
-              : {}),
+          providerProfile: targetChain.primary.providerProfile,
+          model: targetChain.primary.model,
+          label: targetChain.primary.label,
+          configSet: targetChain.primary.configSet,
+          modelEnv: targetChain.primary.modelEnv,
+          fallbackChain: targetChain.fallbackChain,
+          onFallback: (event) => {
+            const toIsOllama = event.toProvider === "ollama";
+            const nextProvider: TirionProviderChoice = toIsOllama ? "ollama" : "nvidia";
+            const nextProfile =
+              event.toProvider || (toIsOllama ? "ollama" : DEFAULT_NVIDIA_PROFILE);
+            const nextModel =
+              event.toModel || (toIsOllama ? DEFAULT_OLLAMA_MODEL : DEFAULT_NVIDIA_MODEL);
+            writeActiveProviderRuntimeState(repoRoot, {
+              provider: nextProvider,
+              profile: nextProfile,
+              model: nextModel,
+              ollamaHost,
+              switchedByFallback: true,
+              ...(event.toLabel ? { activeKeyLabel: event.toLabel } : {}),
+              reason: event.reason.slice(0, 240),
+            });
           },
         });
         return {
@@ -956,6 +1170,7 @@ export async function runRealShiftCommand(
       let slackDelivery: SlackNotificationOutcome | undefined;
       const reportUrl = getArg(args, "--report-url") ?? overrides.reportUrl;
 
+      const primaryNvidiaKey = resolvePrimaryNvidiaApiKey(env);
       const memory = VegapunkOmegaMemory.forStateDir(stateDir, {
         conflictThreshold: policy.negativeMemoryThreshold,
         decayDays: policy.negativeMemoryDecayDays,
@@ -974,7 +1189,7 @@ export async function runRealShiftCommand(
         localScopeGate: new ScopeOkGate(),
         extraGates: [
           new LilithAdversarialGate({
-            apiKey: env.NVIDIA_API_KEY,
+            apiKey: primaryNvidiaKey,
             model: env.OMEGA_MODEL?.replace(/^nvidia:/, ""),
           }),
         ],
@@ -987,12 +1202,12 @@ export async function runRealShiftCommand(
             await tirionAdapter.sweepStaleSessions();
           }
         },
-        pythagorasFeedbackSynthesizer: env.NVIDIA_API_KEY
+        pythagorasFeedbackSynthesizer: primaryNvidiaKey
           ? ({ issue, failureSummary }) =>
               synthesizePythagorasFeedbackWithOmega({
                 issue,
                 failureSummary,
-                apiKey: env.NVIDIA_API_KEY,
+                apiKey: primaryNvidiaKey,
                 model: env.OMEGA_MODEL?.replace(/^nvidia:/, ""),
               })
           : undefined,
@@ -1001,7 +1216,7 @@ export async function runRealShiftCommand(
             issue,
             gateResults,
             decision,
-            apiKey: env.NVIDIA_API_KEY,
+            apiKey: primaryNvidiaKey,
             model: env.OMEGA_MODEL?.replace(/^nvidia:/, ""),
           }),
         onShiftEnd: async (summary) => {
@@ -1030,7 +1245,7 @@ export async function runRealShiftCommand(
           const rep = await writeMorningReportFiles(summary.shiftDir, {
             beforeSnapshot,
             afterSnapshot,
-            withOmegaNotes: args.includes("--llm-report") || Boolean(env.NVIDIA_API_KEY),
+            withOmegaNotes: args.includes("--llm-report") || Boolean(primaryNvidiaKey),
           });
           generatedReports = rep.reportPaths;
           scrubbedPath = join(summary.shiftDir, "ledger.scrubbed.jsonl");
@@ -1220,7 +1435,7 @@ export async function runDoctorCommand(
   }
 
   const byokEnv = {
-    NVIDIA_API_KEY: Boolean(env.NVIDIA_API_KEY?.trim()),
+    NVIDIA_API_KEY: resolveNvidiaApiKeys(env).length > 0,
     SONAR_TOKEN: Boolean(env.SONAR_TOKEN?.trim()),
     TARGET_GITHUB_TOKEN: Boolean(env.TARGET_GITHUB_TOKEN?.trim()),
     TARGET_SONAR_KEY: Boolean(env.TARGET_SONAR_KEY?.trim()),
