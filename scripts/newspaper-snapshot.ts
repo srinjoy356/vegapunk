@@ -20,20 +20,25 @@ export interface MorningNewspaperSnapshotResult {
 }
 
 function findHeadlessBrowserBinary(
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  skipDefaults = false
 ): string | null {
-  const candidates = [
-    env.CHROME_BIN,
-    env.MSEDGE_BIN,
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "/usr/bin/microsoft-edge",
-  ].filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+  const candidates = (
+    skipDefaults
+      ? [env.CHROME_BIN, env.MSEDGE_BIN]
+      : [
+          env.CHROME_BIN,
+          env.MSEDGE_BIN,
+          "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+          "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+          "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+          "/usr/bin/google-chrome",
+          "/usr/bin/chromium",
+          "/usr/bin/chromium-browser",
+          "/usr/bin/microsoft-edge",
+        ]
+  ).filter((v): v is string => typeof v === "string" && v.trim().length > 0);
 
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
@@ -146,9 +151,10 @@ class CdpClient {
 
 async function launchBrowserAndWaitForWs(
   browserBin: string,
-  userDataDir: string
+  userDataDir: string,
+  spawnImpl: typeof spawn = spawn
 ): Promise<{ child: ReturnType<typeof spawn>; browserWsUrl: string }> {
-  const child = spawn(
+  const child = spawnImpl(
     browserBin,
     [
       "--headless=new",
@@ -194,8 +200,10 @@ export async function renderHtmlFileToFullPagePng(params: {
   htmlPath: string;
   pngPath: string;
   env?: Readonly<Record<string, string | undefined>>;
+  spawnImpl?: typeof spawn;
+  skipDefaultBinaryLookup?: boolean;
 }): Promise<Buffer | null> {
-  const browserBin = findHeadlessBrowserBinary(params.env);
+  const browserBin = findHeadlessBrowserBinary(params.env, Boolean(params.skipDefaultBinaryLookup));
   if (!browserBin || typeof WebSocket === "undefined") {
     return null;
   }
@@ -206,7 +214,7 @@ export async function renderHtmlFileToFullPagePng(params: {
   let pageClient: CdpClient | null = null;
 
   try {
-    const launched = await launchBrowserAndWaitForWs(browserBin, profileDir);
+    const launched = await launchBrowserAndWaitForWs(browserBin, profileDir, params.spawnImpl);
     child = launched.child;
     browserClient = await CdpClient.connect(launched.browserWsUrl);
 
@@ -298,6 +306,8 @@ export async function renderMorningNewspaperSnapshot(params: {
   report: MorningReportOutput;
   sonarEvidence?: SonarBeforeAfterEvidence | null;
   env?: Readonly<Record<string, string | undefined>>;
+  spawnImpl?: typeof spawn;
+  skipDefaultBinaryLookup?: boolean;
 }): Promise<MorningNewspaperSnapshotResult | null> {
   const ledgerPath = join(params.shiftDir, "ledger.jsonl");
   if (!existsSync(ledgerPath)) {
@@ -326,6 +336,8 @@ export async function renderMorningNewspaperSnapshot(params: {
     htmlPath,
     pngPath,
     env: params.env,
+    spawnImpl: params.spawnImpl,
+    skipDefaultBinaryLookup: params.skipDefaultBinaryLookup,
   });
   if (!pngBuffer) {
     return null;

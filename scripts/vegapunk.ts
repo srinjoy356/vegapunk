@@ -63,7 +63,59 @@ import {
 } from "@vegapunk/report";
 import { createShowcaseFakePorts } from "@vegapunk/testing";
 import { notifyDigestForShift, type DigestSendOutcome } from "./digest-mailer.js";
-import { renderMorningNewspaperSnapshot } from "./newspaper-snapshot.js";
+import {
+  renderMorningNewspaperSnapshot,
+  type MorningNewspaperSnapshotResult,
+} from "./newspaper-snapshot.js";
+
+function resolveSonarSnapshotPaths(
+  shiftDir: string,
+  repoRoot: string,
+  args: readonly string[]
+): { beforePath?: string; afterPath?: string } {
+  const beforeArg = getArg(args, "--before");
+  const afterArg = getArg(args, "--after");
+  const defaultBefore = join(shiftDir, "sonar-before.json");
+  const defaultAfter = join(shiftDir, "sonar-after.json");
+  const beforePath = beforeArg
+    ? resolve(repoRoot, beforeArg)
+    : existsSync(defaultBefore)
+      ? defaultBefore
+      : undefined;
+  const afterPath = afterArg
+    ? resolve(repoRoot, afterArg)
+    : existsSync(defaultAfter)
+      ? defaultAfter
+      : undefined;
+  return {
+    ...(beforePath ? { beforePath } : {}),
+    ...(afterPath ? { afterPath } : {}),
+  };
+}
+
+async function maybeRenderNewspaperSnapshot(params: {
+  enabled: boolean;
+  shiftDir: string;
+  repoRoot: string;
+  report: MorningReportOutput;
+  env: Readonly<Record<string, string | undefined>>;
+  snapshotRenderer?: typeof renderMorningNewspaperSnapshot;
+}): Promise<MorningNewspaperSnapshotResult | null> {
+  if (!params.enabled) {
+    return null;
+  }
+  const renderer = params.snapshotRenderer ?? renderMorningNewspaperSnapshot;
+  if (!params.snapshotRenderer && (params.env.VITEST || process.env.VITEST)) {
+    return null;
+  }
+  return renderer({
+    shiftDir: params.shiftDir,
+    repoRoot: params.repoRoot,
+    report: params.report,
+    sonarEvidence: params.report.sonarEvidence,
+    env: params.env,
+  }).catch(() => null);
+}
 
 export function getArg(args: readonly string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
@@ -988,19 +1040,16 @@ export async function runRealShiftCommand(
           });
           const wantsSlack = !args.includes("--no-slack");
           const wantsDigest = !args.includes("--no-digest-send");
-          const snapshot =
-            (wantsSlack || wantsDigest) &&
-            !args.includes("--no-digest-image") &&
-            !args.includes("--no-slack-image") &&
-            !process.env.VITEST
-              ? await renderMorningNewspaperSnapshot({
-                  shiftDir: summary.shiftDir,
-                  repoRoot,
-                  report: rep.report,
-                  sonarEvidence: rep.report.sonarEvidence,
-                  env,
-                }).catch(() => null)
-              : null;
+          const snapshot = await maybeRenderNewspaperSnapshot({
+            enabled:
+              (wantsSlack || wantsDigest) &&
+              !args.includes("--no-digest-image") &&
+              !args.includes("--no-slack-image"),
+            shiftDir: summary.shiftDir,
+            repoRoot,
+            report: rep.report,
+            env,
+          });
           if (snapshot) {
             generatedReports.push(snapshot.htmlPath, snapshot.pngPath);
           }
@@ -1214,6 +1263,7 @@ export async function runReportCommand(
     env?: Readonly<Record<string, string | undefined>>;
     fetchImpl?: SlackFetchLike;
     reportUrl?: string;
+    snapshotRenderer?: typeof renderMorningNewspaperSnapshot;
   } = {}
 ): Promise<{
   exitCode: number;
@@ -1227,23 +1277,8 @@ export async function runReportCommand(
     console.error(`Ledger not found at ${ledgerPath}`);
     return { exitCode: 2 };
   }
-  const beforeArg = getArg(args, "--before");
-  const afterArg = getArg(args, "--after");
-  const defaultBefore = join(shiftDir, "sonar-before.json");
-  const defaultAfter = join(shiftDir, "sonar-after.json");
-  const resolvedBefore = beforeArg
-    ? resolve(repoRoot, beforeArg)
-    : existsSync(defaultBefore)
-      ? defaultBefore
-      : undefined;
-  const resolvedAfter = afterArg
-    ? resolve(repoRoot, afterArg)
-    : existsSync(defaultAfter)
-      ? defaultAfter
-      : undefined;
   const rep = await writeMorningReportFiles(shiftDir, {
-    ...(resolvedBefore ? { beforePath: resolvedBefore } : {}),
-    ...(resolvedAfter ? { afterPath: resolvedAfter } : {}),
+    ...resolveSonarSnapshotPaths(shiftDir, repoRoot, args),
     withOmegaNotes: args.includes("--llm") || args.includes("--llm-report"),
   });
 
@@ -1257,22 +1292,18 @@ export async function runReportCommand(
     (args.includes("--digest-send") || !rep.report.summary.hasSynthetic);
 
   const activeEnv = options.env ?? process.env;
-  const shouldRenderPng =
-    (shouldNotifySlack || shouldNotifyDigest) &&
-    !options.fetchImpl &&
-    !args.includes("--no-slack-image") &&
-    !args.includes("--no-digest-image") &&
-    !activeEnv.VITEST &&
-    !process.env.VITEST;
-  const snapshot = shouldRenderPng
-    ? await renderMorningNewspaperSnapshot({
-        shiftDir,
-        repoRoot,
-        report: rep.report,
-        sonarEvidence: rep.report.sonarEvidence,
-        env: activeEnv,
-      }).catch(() => null)
-    : null;
+  const snapshot = await maybeRenderNewspaperSnapshot({
+    enabled:
+      (shouldNotifySlack || shouldNotifyDigest) &&
+      (!options.fetchImpl || Boolean(options.snapshotRenderer)) &&
+      !args.includes("--no-slack-image") &&
+      !args.includes("--no-digest-image"),
+    shiftDir,
+    repoRoot,
+    report: rep.report,
+    env: activeEnv,
+    snapshotRenderer: options.snapshotRenderer,
+  });
   if (snapshot) {
     rep.reportPaths.push(snapshot.htmlPath, snapshot.pngPath);
   }
@@ -1325,6 +1356,7 @@ export async function runDigestCommand(
     env?: Readonly<Record<string, string | undefined>>;
     allowStartTls?: boolean;
     sendImpl?: Parameters<typeof notifyDigestForShift>[0]["sendImpl"];
+    snapshotRenderer?: typeof renderMorningNewspaperSnapshot;
   } = {}
 ): Promise<{
   exitCode: number;
@@ -1338,42 +1370,23 @@ export async function runDigestCommand(
     console.error(`Ledger not found at ${ledgerPath}`);
     return { exitCode: 2 };
   }
-  const beforeArg = getArg(args, "--before");
-  const afterArg = getArg(args, "--after");
-  const defaultBefore = join(shiftDir, "sonar-before.json");
-  const defaultAfter = join(shiftDir, "sonar-after.json");
-  const resolvedBefore = beforeArg
-    ? resolve(repoRoot, beforeArg)
-    : existsSync(defaultBefore)
-      ? defaultBefore
-      : undefined;
-  const resolvedAfter = afterArg
-    ? resolve(repoRoot, afterArg)
-    : existsSync(defaultAfter)
-      ? defaultAfter
-      : undefined;
   const rep = await writeMorningReportFiles(shiftDir, {
-    ...(resolvedBefore ? { beforePath: resolvedBefore } : {}),
-    ...(resolvedAfter ? { afterPath: resolvedAfter } : {}),
+    ...resolveSonarSnapshotPaths(shiftDir, repoRoot, args),
   });
   let digestDelivery: DigestSendOutcome | undefined;
   if (!args.includes("--no-digest-send")) {
     const activeEnv = options.env ?? process.env;
-    const shouldRenderImage =
-      !args.includes("--no-digest-image") &&
-      !options.sendImpl &&
-      options.allowStartTls !== false &&
-      !activeEnv.VITEST &&
-      !process.env.VITEST;
-    const snapshot = shouldRenderImage
-      ? await renderMorningNewspaperSnapshot({
-          shiftDir,
-          repoRoot,
-          report: rep.report,
-          sonarEvidence: rep.report.sonarEvidence,
-          env: activeEnv,
-        }).catch(() => null)
-      : null;
+    const snapshot = await maybeRenderNewspaperSnapshot({
+      enabled:
+        !args.includes("--no-digest-image") &&
+        (!options.sendImpl || Boolean(options.snapshotRenderer)) &&
+        (options.allowStartTls !== false || Boolean(options.snapshotRenderer)),
+      shiftDir,
+      repoRoot,
+      report: rep.report,
+      env: activeEnv,
+      snapshotRenderer: options.snapshotRenderer,
+    });
     if (snapshot) {
       rep.reportPaths.push(snapshot.htmlPath, snapshot.pngPath);
     }
