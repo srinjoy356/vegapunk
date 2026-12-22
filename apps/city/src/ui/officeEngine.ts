@@ -536,21 +536,22 @@ export function deriveCitySnapshot(params: {
   for (const [room, list] of groupedByRoom.entries()) {
     const reg = ROOM_REGIONS[room] ?? { x: 10, y: 10, w: 20, h: 20 };
     const total = list.length;
+    const visibleCount = total <= 3 ? total : 3;
     for (let idx = 0; idx < total; idx += 1) {
       const d = list[idx]!;
+      const slot = Math.min(idx, visibleCount - 1);
       const yRatio =
-        total === 1
-          ? 0.58
-          : total <= 3
-            ? 0.46 + idx * 0.17
-            : Math.min(0.86, 0.42 + Math.floor(idx / 2) * 0.15);
-      const xRatio = total <= 3 ? 0.5 : idx % 2 === 0 ? 0.34 : 0.68;
+        visibleCount === 1
+          ? 0.62
+          : visibleCount === 2
+            ? 0.54 + slot * 0.19
+            : 0.45 + slot * 0.17;
       drones.push({
         issue: d.issue,
         building: d.building,
         room,
         pos: {
-          x: reg.x + reg.w * xRatio,
+          x: reg.x + reg.w * 0.5,
           y: reg.y + reg.h * yRatio,
         },
       });

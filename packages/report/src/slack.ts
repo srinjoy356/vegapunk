@@ -84,6 +84,7 @@ export interface SlackPublishOptions {
   sleep?: (ms: number) => Promise<void>;
   maxRetryDelayMs?: number;
   now?: () => Date;
+  inlineNewspaperPng?: Uint8Array | Buffer;
 }
 
 export interface SlackDeliveryReceipt {
@@ -100,6 +101,9 @@ export interface SlackPublishResult {
   channel: string;
   ts: string;
   attempts: number;
+  fileUploaded?: boolean;
+  fileId?: string;
+  fileError?: string;
 }
 
 const DEFAULT_SLACK_API_BASE_URL = "https://slack.com/api";
@@ -313,43 +317,80 @@ function formatFailureForSlack(raw: string): string {
   return sanitizeFailureDetail(raw, 260);
 }
 
-function formatBoundedListSection(
+function formatBoundedListSections(
   heading: string,
   items: readonly string[],
-  emptyLine?: string
-): SlackTextBlock | null {
+  emptyLine?: string,
+  maxBlocks = 6
+): SlackTextBlock[] {
   if (items.length === 0) {
     if (!emptyLine) {
-      return null;
+      return [];
     }
-    return {
+    return [
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: truncateText(`${heading}\n${emptyLine}`, MAX_SLACK_SECTION_CHARS),
+        },
+      },
+    ];
+  }
+  const blocks: SlackTextBlock[] = [];
+  let lines: string[] = [heading];
+  let idx = 0;
+
+  while (idx < items.length) {
+    const item = items[idx]!;
+    const remaining = items.length - idx;
+    const isLastBlock = blocks.length >= maxBlocks - 1;
+    const reserve = isLastBlock && remaining > 1 ? 48 : 0;
+    const candidate = `${lines.join("\n")}\n${item}`;
+
+    if (candidate.length + reserve <= MAX_SLACK_SECTION_CHARS) {
+      lines.push(item);
+      idx += 1;
+      continue;
+    }
+
+    if (lines.length === 1 && blocks.length === 0) {
+      lines.push(truncateText(item, MAX_SLACK_SECTION_CHARS - heading.length - 8));
+      idx += 1;
+    }
+
+    if (isLastBlock) {
+      lines.push(`_…and ${items.length - idx} more item(s)._`);
+      blocks.push({
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: truncateText(lines.join("\n"), MAX_SLACK_SECTION_CHARS),
+        },
+      });
+      return blocks;
+    }
+
+    blocks.push({
       type: "section",
       text: {
         type: "mrkdwn",
-        text: truncateText(`${heading}\n${emptyLine}`, MAX_SLACK_SECTION_CHARS),
+        text: truncateText(lines.join("\n"), MAX_SLACK_SECTION_CHARS),
       },
-    };
+    });
+    lines = [`${heading} _(cont.)_`];
   }
-  const lines: string[] = [heading];
-  let included = 0;
-  for (const item of items) {
-    const remaining = items.length - included;
-    const candidate = `${lines.join("\n")}\n${item}`;
-    const reserve = remaining > 1 ? 48 : 0;
-    if (candidate.length + reserve > MAX_SLACK_SECTION_CHARS) {
-      lines.push(`_…and ${remaining} more item(s)._`);
-      break;
-    }
-    lines.push(item);
-    included += 1;
+
+  if (lines.length > 0) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: truncateText(lines.join("\n"), MAX_SLACK_SECTION_CHARS),
+      },
+    });
   }
-  return {
-    type: "section",
-    text: {
-      type: "mrkdwn",
-      text: truncateText(lines.join("\n"), MAX_SLACK_SECTION_CHARS),
-    },
-  };
+  return blocks;
 }
 
 const SATELLITE_DISPLAY_ORDER: ReadonlyArray<[ReportSatelliteKey, string]> = [
@@ -463,7 +504,7 @@ export function formatMorningReportSlackPayload(
   }
 
   const needsHumanRows = s.issues.filter((i) => i.finalState === "NEEDS_HUMAN");
-  const needsHumanBlock = formatBoundedListSection(
+  const needsHumanBlocks = formatBoundedListSections(
     "*Needs You*",
     needsHumanRows.map((row) => {
       const prPart = row.prUrl ? formatMrkdwnLink(row.prUrl, "PR") : "No PR";
@@ -476,10 +517,11 @@ export function formatMorningReportSlackPayload(
       const reason = row.reason ? ` — ${escapeMrkdwn(formatFailureForSlack(row.reason))}` : "";
       return `• *${escapeMrkdwn(row.issueKey)}*${metaText}: ${prPart}${reason}`;
     }),
-    "_None — no items awaiting human approval._"
+    "_None — no items awaiting human approval._",
+    4
   );
-  if (needsHumanBlock && blocks.length < MAX_SLACK_BLOCKS) {
-    blocks.push(needsHumanBlock);
+  for (const b of needsHumanBlocks) {
+    if (blocks.length < MAX_SLACK_BLOCKS) blocks.push(b);
   }
 
   const approvalButtons: SlackActionButton[] = [];
@@ -513,7 +555,7 @@ export function formatMorningReportSlackPayload(
     });
   }
 
-  const failureBlock = formatBoundedListSection(
+  const failureBlocks = formatBoundedListSections(
     "*WHAT WENT WRONG (Rejected / Rolled Back / Crashes)*",
     s.failures.map((f) => {
       const meta = [
@@ -526,14 +568,15 @@ export function formatMorningReportSlackPayload(
       const metaText = meta.length > 0 ? `[${meta.join(" | ")}] ` : "";
       return `• *[${escapeMrkdwn(f.kind.toUpperCase())}]* \`${escapeMrkdwn(f.ts)}\` ${f.issueKey ? `(${escapeMrkdwn(f.issueKey)}) ` : ""}${metaText}${escapeMrkdwn(formatFailureForSlack(f.message))} (\`${escapeMrkdwn(f.eventId)}\`)`;
     }),
-    "_No rejections, rollbacks, or crashes recorded this shift._"
+    "_No rejections, rollbacks, or crashes recorded this shift._",
+    6
   );
-  if (failureBlock && blocks.length < MAX_SLACK_BLOCKS) {
-    blocks.push(failureBlock);
+  for (const b of failureBlocks) {
+    if (blocks.length < MAX_SLACK_BLOCKS) blocks.push(b);
   }
 
   const mergedRows = s.issues.filter((i) => i.finalState === "MERGED");
-  const mergedBlock = formatBoundedListSection(
+  const mergedBlocks = formatBoundedListSections(
     "*Evidence Badges (Merged Fixes)*",
     mergedRows.map((row) => {
       const approvalBadge =
@@ -556,21 +599,24 @@ export function formatMorningReportSlackPayload(
       ].filter(Boolean);
       return `• *${escapeMrkdwn(row.issueKey)}*: ${badges.join(" | ")}`;
     }),
-    "_No merged fixes in this shift._"
+    "_No merged fixes in this shift._",
+    6
   );
-  if (mergedBlock && blocks.length < MAX_SLACK_BLOCKS) {
-    blocks.push(mergedBlock);
+  for (const b of mergedBlocks) {
+    if (blocks.length < MAX_SLACK_BLOCKS) blocks.push(b);
   }
 
   const notes = report.satelliteNotes ?? buildDeterministicSatelliteNotes(s);
-  const signOffBlock = formatBoundedListSection(
+  const signOffBlocks = formatBoundedListSections(
     "*Satellite Sign-Off*",
     SATELLITE_DISPLAY_ORDER.map(
       ([key, label]) => `• *${label}:* ${escapeMrkdwn(notes[key])}`
-    )
+    ),
+    undefined,
+    2
   );
-  if (signOffBlock && blocks.length < MAX_SLACK_BLOCKS) {
-    blocks.push(signOffBlock);
+  for (const b of signOffBlocks) {
+    if (blocks.length < MAX_SLACK_BLOCKS) blocks.push(b);
   }
 
   const validReportUrl = normalizeHttpUrl(options.reportUrl);
@@ -846,8 +892,93 @@ async function sendSlackPostMessageOnce(params: {
   };
 }
 
+async function uploadSlackPngExternal(params: {
+  config: SlackEnabledConfig;
+  filename: string;
+  title: string;
+  initialComment: string;
+  pngData: Uint8Array | Buffer;
+  fetchImpl?: SlackFetchLike;
+}): Promise<{ ok: true; fileId: string } | { ok: false; error: string }> {
+  const { config, pngData } = params;
+  const fetchImpl = params.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = Math.max(config.timeoutMs, 45_000);
+
+  try {
+    const extRes = await fetchImpl(`${config.apiBaseUrl}/files.getUploadURLExternal`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        filename: params.filename,
+        length: String(pngData.byteLength),
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const extJson = (await extRes.json()) as {
+      ok?: unknown;
+      upload_url?: unknown;
+      file_id?: unknown;
+      error?: unknown;
+    };
+    if (!extRes.ok || extJson.ok !== true || typeof extJson.upload_url !== "string" || typeof extJson.file_id !== "string") {
+      return {
+        ok: false,
+        error: sanitizeSlackMessage(
+          `files.getUploadURLExternal failed: ${String(extJson.error ?? `http_${extRes.status}`)}`,
+          [config.token]
+        ),
+      };
+    }
+
+    const uploadBody = new Uint8Array(pngData.buffer, pngData.byteOffset, pngData.byteLength);
+    const upRes = await fetchImpl(extJson.upload_url, {
+      method: "POST",
+      headers: { "Content-Type": "image/png" },
+      body: uploadBody as unknown as RequestInit["body"],
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!upRes.ok) {
+      return { ok: false, error: `Slack external upload failed (HTTP ${upRes.status})` };
+    }
+
+    const compRes = await fetchImpl(`${config.apiBaseUrl}/files.completeUploadExternal`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      body: JSON.stringify({
+        files: [{ id: extJson.file_id, title: params.title }],
+        channel_id: config.channelId,
+        initial_comment: params.initialComment,
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const compJson = (await compRes.json()) as { ok?: unknown; error?: unknown };
+    if (!compRes.ok || compJson.ok !== true) {
+      return {
+        ok: false,
+        error: sanitizeSlackMessage(
+          `files.completeUploadExternal failed: ${String(compJson.error ?? `http_${compRes.status}`)}`,
+          [config.token]
+        ),
+      };
+    }
+    return { ok: true, fileId: extJson.file_id };
+  } catch (err) {
+    return {
+      ok: false,
+      error: sanitizeSlackMessage(err instanceof Error ? err.message : String(err), [config.token]),
+    };
+  }
+}
+
 /**
- * Publishes an already-generated Morning Report to Slack via `chat.postMessage`,
+ * Publishes an already-generated Morning Report to Slack via `chat.postMessage`
+ * (plus optional inline Morning Newspaper PNG upload via `files.uploadV2`),
  * enforcing receipt-based deduplication, bounded retries, rate-limit backoff,
  * and strict token redaction.
  */
@@ -895,6 +1026,27 @@ export async function publishMorningReportToSlack(
     sleep: options.sleep,
     maxRetryDelayMs: options.maxRetryDelayMs,
   });
+
+  let fileUploaded: boolean | undefined;
+  let fileId: string | undefined;
+  let fileError: string | undefined;
+  if (options.inlineNewspaperPng && options.inlineNewspaperPng.byteLength > 0) {
+    const up = await uploadSlackPngExternal({
+      config: options.config,
+      filename: `morning-newspaper-${shiftId}.png`,
+      title: `Vegapunk Morning Newspaper — Shift ${shiftId}`,
+      initialComment: `Morning Newspaper — Shift ${shiftId}`,
+      pngData: options.inlineNewspaperPng,
+      fetchImpl: options.fetchImpl,
+    });
+    fileUploaded = up.ok;
+    if (up.ok) {
+      fileId = up.fileId;
+    } else {
+      fileError = up.error;
+    }
+  }
+
   if (options.receiptStore) {
     options.receiptStore.write({
       v: 1,
@@ -910,5 +1062,8 @@ export async function publishMorningReportToSlack(
     channel: sent.channel,
     ts: sent.ts,
     attempts: sent.attempts,
+    ...(fileUploaded !== undefined ? { fileUploaded } : {}),
+    ...(fileId ? { fileId } : {}),
+    ...(fileError ? { fileError } : {}),
   };
 }

@@ -18,6 +18,7 @@ import {
 } from "./VoiceBriefingPlayer.js";
 import { foldLedger } from "../state/reducer.js";
 import { buildReportSatelliteCards, parseJsonlEvents } from "./cityViewHelpers.js";
+import EggheadCity from "./EggheadCity.js";
 import {
   AgentHeadThumb,
   GatesMetricsScreen,
@@ -917,5 +918,22 @@ describe("city: extracted screen views", () => {
     const cctvMd = buildMorningNewspaperMarkdown(vm, cctvReport);
     expect(cctvMd).toContain("### Security Camera Log (Blackout Moments)");
     expect(cctvMd).toContain("VP-CCTV-1");
+  });
+
+  it("groups many issue drones inside Punk Records into 2 visible pills + overflow count button", () => {
+    const events = Array.from({ length: 8 }, (_, idx) => ({
+      seq: idx + 1,
+      ts: `2026-12-21T00:00:0${idx}Z`,
+      type: "step_started",
+      step: "record",
+      issue: `AaKUUrLongIssueKey_${idx + 1}`,
+    }));
+    const html = renderToStaticMarkup(<EggheadCity events={events} nightMode />);
+    expect(html).toContain('data-testid="room-drones-server"');
+    expect(html).toContain('data-testid="issue-drone-AaKUUrLongIssueKey_7"');
+    expect(html).toContain('data-testid="issue-drone-AaKUUrLongIssueKey_8"');
+    expect(html).not.toContain('data-testid="issue-drone-AaKUUrLongIssueKey_1"');
+    expect(html).toContain('data-testid="room-drones-more-server"');
+    expect(html).toContain("+6 MORE · 8 ISSUES");
   });
 });

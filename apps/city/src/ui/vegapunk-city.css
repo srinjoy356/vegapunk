@@ -1519,19 +1519,29 @@ body,
   pointer-events: none;
 }
 
-/* === Issue Drone Chip inside Office (No Blur Glow) === */
-.vp-drone {
+/* === Issue Drone Stack inside Office Rooms (No Overlap on Long Shifts) === */
+.vp-room-drones {
   position: absolute;
   transform: translate(-50%, -50%);
   z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.vp-drone {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 6px;
+  max-width: 100%;
+  padding: 2px 7px;
   white-space: nowrap;
   border-radius: 0;
   border: 2px solid #f472b6;
-  background: #141026;
+  background: rgba(20, 16, 38, 0.94);
   color: #fdf2f8;
   font-size: 9px;
   font-weight: 800;
@@ -1539,13 +1549,52 @@ body,
   text-shadow: 1px 1px 0 var(--px-ink);
   pointer-events: none;
   box-shadow:
-    0 -2px 0 0 var(--px-ink),
-    0 2px 0 0 var(--px-ink),
-    -2px 0 0 0 var(--px-ink),
-    2px 0 0 0 var(--px-ink),
     inset 0 2px 0 0 rgba(251, 207, 232, 0.2),
     inset 0 -2px 0 0 var(--px-bevel-lo),
-    0 3px 0 0 var(--px-ink);
+    0 2px 0 0 var(--px-ink);
+}
+
+.vp-drone-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vp-drone--more {
+  pointer-events: auto;
+  cursor: pointer;
+  font-family: inherit;
+  border-color: #38bdf8;
+  background: rgba(11, 24, 48, 0.96);
+  color: #bae6fd;
+}
+
+.vp-drone--more:hover {
+  border-color: #7dd3fc;
+  background: #14325c;
+  color: #f8fafc;
+}
+
+.vp-room-modal-drones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 156px;
+  overflow-y: auto;
+  margin-top: 4px;
+  padding: 2px 4px 2px 0;
+}
+
+.vp-room-modal-drone-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid #f472b6;
+  background: #141026;
+  color: #fdf2f8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
 }
 
 /* === Right Column (Crew Roster + Live Activity) === */

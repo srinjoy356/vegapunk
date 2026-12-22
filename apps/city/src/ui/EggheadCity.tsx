@@ -910,22 +910,59 @@ export default function EggheadCity({
               });
             })()}
 
-            {/* Active Issue Drones (VP-101..VP-108) */}
-            {snapshot.drones.map((d) => (
-              <div
-                key={d.issue}
-                data-testid={`issue-drone-${d.issue}`}
-                className="vp-drone"
-                style={{
-                  left: `${d.pos.x}%`,
-                  top: `${d.pos.y}%`,
-                  transition: reducedMotion ? "none" : "left 500ms ease, top 500ms ease",
-                }}
-              >
-                <PixelGemIcon />
-                <span>{d.issue}</span>
-              </div>
-            ))}
+            {/* Active Issue Drones grouped cleanly per room so long shifts never congest */}
+            {(() => {
+              const byRoom = new Map<string, typeof snapshot.drones>();
+              for (const d of snapshot.drones) {
+                const list = byRoom.get(d.room) ?? [];
+                list.push(d);
+                byRoom.set(d.room, list);
+              }
+              return Array.from(byRoom.entries()).map(([room, list]) => {
+                const reg = ROOM_REGIONS[room] ?? { x: 10, y: 10, w: 20, h: 20 };
+                const visibleList = list.length <= 3 ? list : list.slice(-2);
+                const hiddenCount = list.length - visibleList.length;
+                return (
+                  <div
+                    key={room}
+                    data-testid={`room-drones-${room}`}
+                    className="vp-room-drones"
+                    style={{
+                      left: `${reg.x + reg.w * 0.5}%`,
+                      top: `${reg.y + reg.h * 0.64}%`,
+                      maxWidth: `${Math.max(12, reg.w - 3)}%`,
+                      transition: reducedMotion ? "none" : "left 500ms ease, top 500ms ease",
+                    }}
+                  >
+                    {visibleList.map((d) => (
+                      <div
+                        key={d.issue}
+                        data-testid={`issue-drone-${d.issue}`}
+                        title={d.issue}
+                        className="vp-drone"
+                      >
+                        <PixelGemIcon />
+                        <span className="vp-drone-label">{d.issue}</span>
+                      </div>
+                    ))}
+                    {hiddenCount > 0 && (
+                      <button
+                        type="button"
+                        data-testid={`room-drones-more-${room}`}
+                        className="vp-drone vp-drone--more"
+                        title={`Inspect all ${list.length} issues in ${ROOM_LABELS[room] ?? room}`}
+                        onClick={() => setSel({ k: "room", room })}
+                      >
+                        <PixelGemIcon />
+                        <span className="vp-drone-label">
+                          +{hiddenCount} MORE · {list.length} ISSUES
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                );
+              });
+            })()}
 
             {/* Animated Crew Characters */}
             {IDS.map((id) => {
@@ -1509,9 +1546,22 @@ export default function EggheadCity({
                         </div>
                       </div>
                       <div className="vp-spec-cell">
-                        <div className="vp-spec-label">ISSUE DRONES</div>
+                        <div className="vp-spec-label">
+                          ISSUE DRONES ({dronesHere.length})
+                        </div>
                         <div className="vp-spec-val" style={{ whiteSpace: "normal", color: "#f472b6" }}>
-                          {dronesHere.join(", ") || "None"}
+                          {dronesHere.length === 0 ? (
+                            "None"
+                          ) : (
+                            <div className="vp-room-modal-drones">
+                              {dronesHere.map((issueKey) => (
+                                <span key={issueKey} className="vp-room-modal-drone-pill">
+                                  <PixelGemIcon />
+                                  <span>{issueKey}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>

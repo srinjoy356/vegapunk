@@ -9,6 +9,8 @@ import { FakePortInRealShiftError } from "@vegapunk/contract";
 import { runWithWatchdog } from "@vegapunk/core";
 import { readLedger } from "@vegapunk/ledger";
 import { createFakePorts } from "@vegapunk/testing";
+import { buildDigestMimePayload, parseSmtpUrl } from "./digest-mailer.js";
+import { loadLocalNewspaperAssetsFromDisk } from "./newspaper-snapshot.js";
 import {
   applyShiftProviderOverrides,
   ensureTargetRepoClone,
@@ -1270,5 +1272,146 @@ describe("scripts/vegapunk CLI", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("embeds inline WebUI newspaper PNG in multipart/related MIME payload and loads disk assets", () => {
+    const parsedGmail = parseSmtpUrl("smtps://u@gmail.com:abcd efgh ijkl mnop@smtp.gmail.com:465");
+    expect(parsedGmail.password).toBe("abcdefghijklmnop");
+
+    const assets = loadLocalNewspaperAssetsFromDisk(REPO_ROOT);
+    expect(assets["masthead.png"]).toMatch(/^data:image\/png;base64,/);
+    expect(assets["./assets/office/office_full_map.png"]).toMatch(/^data:image\/png;base64,/);
+
+    const pngBytes = Buffer.from("fake-png-bytes", "utf8");
+    const mime = buildDigestMimePayload({
+      from: "sender@example.com",
+      to: ["rcpt@example.com"],
+      subject: "Morning Newspaper",
+      text: "Summary text",
+      html: "<html><body><p>Summary</p></body></html>",
+      boundary: "test-bnd",
+      inlineImage: {
+        cid: "morning-newspaper@vegapunk",
+        filename: "morning-newspaper-s1.png",
+        data: pngBytes,
+      },
+    });
+    expect(mime).toContain('Content-Type: multipart/related; boundary="test-bnd-rel"');
+    expect(mime).toContain('Content-Type: multipart/alternative; boundary="test-bnd-alt"');
+    expect(mime).toContain('src="cid:morning-newspaper@vegapunk"');
+    expect(mime).toContain("Content-ID: <morning-newspaper@vegapunk>");
+    expect(mime).toContain(pngBytes.toString("base64"));
+  });
+
+  it("auto-discovers sonar-before/after.json and passes snapshot PNG to Slack and digest commands", async () => {
+    const root = makeTempDir("vp-snap-cmd-");
+    const shiftDir = join(root, "runs", "snap-1");
+    mkdirSync(shiftDir, { recursive: true });
+    writeFileSync(
+      join(shiftDir, "ledger.jsonl"),
+      JSON.stringify({
+        v: 1,
+        id: "snap-1:shift:shift_started:1",
+        seq: 1,
+        ts: "2026-12-21T01:00:00Z",
+        shiftId: "snap-1",
+        agent: "system",
+        type: "shift_started",
+        message: "Shift started",
+      }) + "\n",
+      "utf8"
+    );
+    writeFileSync(
+      join(shiftDir, "sonar-before.json"),
+      JSON.stringify({
+        projectKey: "srinjoy356_darkreader",
+        capturedAt: "2026-12-21T01:00:00Z",
+        debtMinutes: 200,
+        bugs: 5,
+        vulnerabilities: 1,
+        codeSmells: 10,
+        securityHotspots: 0,
+        totalIssues: 16,
+      }),
+      "utf8"
+    );
+    writeFileSync(
+      join(shiftDir, "sonar-after.json"),
+      JSON.stringify({
+        projectKey: "srinjoy356_darkreader",
+        capturedAt: "2026-12-21T06:00:00Z",
+        debtMinutes: 180,
+        bugs: 4,
+        vulnerabilities: 1,
+        codeSmells: 9,
+        securityHotspots: 0,
+        totalIssues: 14,
+      }),
+      "utf8"
+    );
+
+    const pngBuf = Buffer.from("rendered-png-data", "utf8");
+    const mockSnapshot = async (p: { shiftDir: string }) => {
+      const htmlPath = join(p.shiftDir, "morning-newspaper.html");
+      const pngPath = join(p.shiftDir, "morning-newspaper.png");
+      writeFileSync(htmlPath, "<html><body>Newspaper</body></html>", "utf8");
+      writeFileSync(pngPath, pngBuf);
+      return { htmlPath, pngPath, pngBuffer: pngBuf };
+    };
+
+    const slackFetch = async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/chat.postMessage")) {
+        return new Response(JSON.stringify({ ok: true, ts: "1700.99", channel: "C_TEST" }), { status: 200 });
+      }
+      if (url.endsWith("/files.getUploadURLExternal")) {
+        return new Response(
+          JSON.stringify({ ok: true, upload_url: "https://files.slack.com/upload/v1/x", file_id: "F_SNAP_1" }),
+          { status: 200 }
+        );
+      }
+      if (url.startsWith("https://files.slack.com/upload/")) {
+        return new Response("OK", { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    const repRes = await runReportCommand(
+      ["--shift-id", "snap-1", "--out", shiftDir, "--slack", "--no-digest-send"],
+      root,
+      {
+        env: {
+          SLACK_ENABLED: "true",
+          SLACK_BOT_TOKEN: ["xoxb", "fake", "1"].join("-"),
+          SLACK_CHANNEL_ID: "C_TEST",
+        },
+        fetchImpl: slackFetch,
+        snapshotRenderer: mockSnapshot,
+      }
+    );
+    expect(repRes.exitCode).toBe(0);
+    expect(repRes.reportPaths).toContain(join(shiftDir, "morning-newspaper.png"));
+    expect(repRes.slackDelivery?.status).toBe("sent");
+    expect(repRes.slackDelivery?.fileUploaded).toBe(true);
+    expect(repRes.slackDelivery?.fileId).toBe("F_SNAP_1");
+
+    let seenInlinePng = false;
+    const digRes = await runDigestCommand(
+      ["--shift-id", "snap-1", "--out", shiftDir, "--force-digest"],
+      root,
+      {
+        env: {
+          DIGEST_SMTP_URL: "smtps://u:p@smtp.example.com:465",
+          DIGEST_TO: "dev@example.com",
+        },
+        sendImpl: async (p) => {
+          seenInlinePng = Boolean(p.inlineImage?.data.equals(pngBuf));
+        },
+        snapshotRenderer: mockSnapshot,
+      }
+    );
+    expect(digRes.exitCode).toBe(0);
+    expect(digRes.digestDelivery?.status).toBe("sent");
+    expect(seenInlinePng).toBe(true);
   });
 });

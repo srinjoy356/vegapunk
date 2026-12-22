@@ -582,4 +582,58 @@ describe("report: Slack chat.postMessage delivery, retries & deduplication", () 
     expect(serialized).toContain("approved:human");
     expect(serialized).not.toContain("tirion: provider retry");
   });
+
+  it("uploads Morning Newspaper PNG via Slack external upload v2 when inlineNewspaperPng is supplied", async () => {
+    const token = makeFakeSlackToken("png");
+    const config = loadSlackConfigFromEnv({
+      SLACK_ENABLED: "true",
+      SLACK_BOT_TOKEN: token,
+      SLACK_CHANNEL_ID: "C_PNG",
+    });
+    if (!config.enabled) throw new Error("expected enabled");
+
+    const seenUrls: string[] = [];
+    const seenBodies = new Map<string, string>();
+    const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      seenUrls.push(url);
+      if (typeof init?.body === "string") {
+        seenBodies.set(url, init.body);
+      }
+      if (url.endsWith("/chat.postMessage")) {
+        return new Response(JSON.stringify({ ok: true, ts: "1700000000.1", channel: "C_PNG" }), { status: 200 });
+      }
+      if (url.endsWith("/files.getUploadURLExternal")) {
+        return new Response(
+          JSON.stringify({ ok: true, upload_url: "https://files.slack.com/upload/v1/abc", file_id: "F12345" }),
+          { status: 200 }
+        );
+      }
+      if (url.startsWith("https://files.slack.com/upload/")) {
+        return new Response("OK", { status: 200 });
+      }
+      if (url.endsWith("/files.completeUploadExternal")) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: false }), { status: 404 });
+    };
+
+    const res = await publishMorningReportToSlack(generateMorningReport(loadFixtureEvents()), {
+      config,
+      fetchImpl,
+      inlineNewspaperPng: Buffer.from("png-mock-data", "utf8"),
+    });
+    expect(res.status).toBe("sent");
+    expect(res.fileUploaded).toBe(true);
+    expect(res.fileId).toBe("F12345");
+    expect(seenUrls).toEqual([
+      "https://slack.com/api/chat.postMessage",
+      "https://slack.com/api/files.getUploadURLExternal",
+      "https://files.slack.com/upload/v1/abc",
+      "https://slack.com/api/files.completeUploadExternal",
+    ]);
+    const completeBody = seenBodies.get("https://slack.com/api/files.completeUploadExternal") ?? "";
+    expect(completeBody).toContain("Morning Newspaper");
+    expect(completeBody).not.toContain("Full WebUI");
+  });
 });

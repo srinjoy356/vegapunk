@@ -152,6 +152,12 @@ describe("report: Phase 2 deterministic voice briefing", () => {
     const script = buildVoiceScript(data);
     expect(script.hasSynthetic).toBe(false);
     expect(script.lines).toHaveLength(6);
+    for (const line of script.lines) {
+      expect(line.spokenText).not.toContain("night-20261221");
+      expect(line.spokenText).not.toMatch(/\bAaK[A-Za-z0-9_-]{6,}\b/);
+    }
+    expect(script.lines[0]?.spokenText.toLowerCase()).toContain("night shift");
+    expect(script.lines[1]?.spokenText.toLowerCase()).toContain("issue id");
     expect(verifyOutputConsistency(script.fullText, data)).toEqual({
       consistent: true,
       mismatches: [],
