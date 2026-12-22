@@ -1422,14 +1422,15 @@ describe("scripts/vegapunk CLI", () => {
     expect(seenInlinePng).toBe(true);
   });
 
-  it("orders NVIDIA_API_KEY_1..3 before Ollama fallback, detects config sets, and manages active-provider runtime file", () => {
+  it("orders NVIDIA_API_KEY_1..4+ before Ollama fallback, detects config sets, and manages active-provider runtime file", () => {
     const keys = resolveNvidiaApiKeys({
       NVIDIA_API_KEY: "nvapi-fallback-bare",
+      NVIDIA_API_KEY_4: "nvapi-fourth-key",
       NVIDIA_API_KEY_1: "nvapi-first-key",
       NVIDIA_API_KEY_2: "nvapi-second-key",
       NVIDIA_API_KEY_3: "nvapi-third-key",
     });
-    expect(keys.map((k) => k.label)).toEqual(["key-1", "key-2", "key-3", "default"]);
+    expect(keys.map((k) => k.label)).toEqual(["key-1", "key-2", "key-3", "key-4", "default"]);
     expect(resolvePrimaryNvidiaApiKey({
       NVIDIA_API_KEY_2: "nvapi-2",
       NVIDIA_API_KEY_1: "nvapi-1",
@@ -1443,6 +1444,7 @@ describe("scripts/vegapunk CLI", () => {
         NVIDIA_API_KEY_1: "nvapi-1",
         NVIDIA_API_KEY_2: "nvapi-2",
         NVIDIA_API_KEY_3: "nvapi-3",
+        NVIDIA_API_KEY_4: "nvapi-4",
       },
       "vegapunk_env"
     );
@@ -1452,9 +1454,10 @@ describe("scripts/vegapunk CLI", () => {
     expect(chain.fallbackChain.map((t) => t.label)).toEqual([
       "nvidia-key-2",
       "nvidia-key-3",
+      "nvidia-key-4",
       "ollama",
     ]);
-    expect(chain.fallbackChain[2]?.providerProfile).toBe("ollama");
+    expect(chain.fallbackChain[3]?.providerProfile).toBe("ollama");
 
     const ollamaChain = resolveShiftTargetChain(
       [],

@@ -379,16 +379,26 @@ export interface NamedNvidiaKey {
 }
 
 /**
- * Resolves configured NVIDIA API keys in strict priority order:
- * `NVIDIA_API_KEY_1` -> `NVIDIA_API_KEY_2` -> `NVIDIA_API_KEY_3` -> `NVIDIA_API_KEY`.
+ * Resolves all configured NVIDIA API keys in priority order:
+ * numbered `NVIDIA_API_KEY_1`, `NVIDIA_API_KEY_2`, ... (e.g. `1..4`) ascending, then bare `NVIDIA_API_KEY`.
  */
 export function resolveNvidiaApiKeys(
   env: Readonly<Record<string, string | undefined>>
 ): NamedNvidiaKey[] {
+  const numbered: Array<{ index: number; label: string; raw: string | undefined }> = [];
+  for (const [envName, raw] of Object.entries(env)) {
+    const match = /^NVIDIA_API_KEY_(\d+)$/.exec(envName);
+    if (!match?.[1]) {
+      continue;
+    }
+    const index = Number.parseInt(match[1], 10);
+    if (Number.isFinite(index) && index > 0) {
+      numbered.push({ index, label: `key-${index}`, raw });
+    }
+  }
+  numbered.sort((a, b) => a.index - b.index);
   const candidates: Array<[string, string | undefined]> = [
-    ["key-1", env.NVIDIA_API_KEY_1],
-    ["key-2", env.NVIDIA_API_KEY_2],
-    ["key-3", env.NVIDIA_API_KEY_3],
+    ...numbered.map((item): [string, string | undefined] => [item.label, item.raw]),
     ["default", env.NVIDIA_API_KEY],
   ];
   const seen = new Set<string>();
@@ -607,7 +617,7 @@ export function resolveTirionConfigSet(
 
 /**
  * Builds the ordered Tirion target failover chain:
- * When running NVIDIA primary: key-1 -> key-2 -> key-3 -> Ollama (strictly last).
+ * When running NVIDIA primary: key-1 -> key-2 -> ... -> key-N -> Ollama (strictly last).
  * When running Ollama primary: Ollama (-> NVIDIA keys only if explicitly requested).
  */
 export function resolveShiftTargetChain(
