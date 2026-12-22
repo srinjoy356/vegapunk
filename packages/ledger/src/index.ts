@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -258,12 +259,66 @@ export function appendEvent(
   return LedgerWriter.open(options).append(input);
 }
 
-/** Atomically writes `.vegapunk/heartbeat.json` via temp file + rename. */
-export function writeHeartbeat(filePath: string, heartbeat: Heartbeat): void {
-  mkdirSync(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp`;
-  writeFileSync(tmpPath, `${JSON.stringify(heartbeat)}\n`, "utf8");
-  renameSync(tmpPath, filePath);
+function isTransientLockError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === "EPERM" || code === "EBUSY" || code === "EACCES";
+}
+
+export interface AtomicWriteOps {
+  mkdir?: typeof mkdirSync;
+  writeFile?: typeof writeFileSync;
+  rename?: typeof renameSync;
+  rm?: typeof rmSync;
+}
+
+/**
+ * Writes text via temp file + rename, falling back to direct overwrite when
+ * Windows file watchers / antivirus scanners briefly lock `renameSync` (`EPERM`/`EBUSY`).
+ */
+export function writeTextAtomicSafe(
+  filePath: string,
+  content: string,
+  options: { ignoreLockFailure?: boolean; fsOps?: AtomicWriteOps } = {}
+): void {
+  const mk = options.fsOps?.mkdir ?? mkdirSync;
+  const wf = options.fsOps?.writeFile ?? writeFileSync;
+  const rn = options.fsOps?.rename ?? renameSync;
+  const rm = options.fsOps?.rm ?? rmSync;
+
+  mk(dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.tmp`;
+  try {
+    wf(tmpPath, content, "utf8");
+    rn(tmpPath, filePath);
+  } catch (err) {
+    if (!isTransientLockError(err)) {
+      throw err;
+    }
+    try {
+      rm(tmpPath, { force: true });
+    } catch {
+      // Ignore cleanup failures on locked temp files.
+    }
+    try {
+      wf(filePath, content, "utf8");
+    } catch (directErr) {
+      if (!(options.ignoreLockFailure && isTransientLockError(directErr))) {
+        throw directErr;
+      }
+    }
+  }
+}
+
+/** Atomically writes `.vegapunk/heartbeat.json` via temp file + rename with Windows lock tolerance. */
+export function writeHeartbeat(
+  filePath: string,
+  heartbeat: Heartbeat,
+  fsOps?: AtomicWriteOps
+): void {
+  writeTextAtomicSafe(filePath, `${JSON.stringify(heartbeat)}\n`, {
+    ignoreLockFailure: true,
+    ...(fsOps ? { fsOps } : {}),
+  });
 }
 
 /** Reads `.vegapunk/heartbeat.json`, returning null if missing or malformed. */

@@ -4,12 +4,11 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import type { AgentWorkflowCheckpoint, AgentWorkflowStreamEvent } from "@future-agi/omega-core";
+import { writeTextAtomicSafe } from "@vegapunk/ledger";
 
 export interface SavedIssueCheckpoint {
   workflowRunId: string;
@@ -47,7 +46,6 @@ export function createCheckpointSaver(
   const dir = checkpointsDir(stateDir);
   mkdirSync(dir, { recursive: true });
   const target = checkpointFilePath(stateDir, issueKey);
-  const tmpTarget = `${target}.tmp`;
   const history = checkpointHistoryPath(stateDir, issueKey);
 
   return (event: AgentWorkflowStreamEvent) => {
@@ -61,8 +59,7 @@ export function createCheckpointSaver(
       updatedAt: new Date().toISOString(),
       checkpoint: event.checkpoint,
     };
-    writeFileSync(tmpTarget, JSON.stringify(payload, null, 2), "utf8");
-    renameSync(tmpTarget, target);
+    writeTextAtomicSafe(target, JSON.stringify(payload, null, 2));
     appendFileSync(
       history,
       `${JSON.stringify({
