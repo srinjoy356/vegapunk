@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +15,7 @@ import {
   loadLocalEnv,
   resolveProviderPreset,
   runCli,
+  runDigestCommand,
   runDoctorCommand,
   runProviderCommand,
   runRealShiftCommand,
@@ -94,6 +96,8 @@ describe("scripts/vegapunk CLI", () => {
     expect(existsSync(join(outDir, "report.html"))).toBe(true);
     expect(existsSync(join(outDir, "discord.txt"))).toBe(true);
     expect(existsSync(join(outDir, "comic.svg"))).toBe(true);
+    expect(existsSync(join(outDir, "digest.html"))).toBe(true);
+    expect(existsSync(join(outDir, "digest.txt"))).toBe(true);
 
     const reportMd = readFileSync(join(outDir, "report.md"), "utf8");
     expect(reportMd).toContain("cli-test");
@@ -102,6 +106,7 @@ describe("scripts/vegapunk CLI", () => {
     const hashes = reportEv?.data?.reportHashes as Record<string, unknown> | undefined;
     expect(hashes?.markdownSha256).toMatch(/^[a-f0-9]{64}$/);
     expect(hashes?.comicSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(hashes?.digestSha256).toMatch(/^[a-f0-9]{64}$/);
 
     const codeReport = await runCli(
       ["report", "--shift-id", "cli-test", "--out", outDir],
@@ -1120,5 +1125,148 @@ describe("scripts/vegapunk CLI", () => {
       providerProfile: "openai_compatible",
       model: "nvidia/nemotron-3.5-lightning-30b-a3b",
     });
+  });
+
+  it("generates digest files, sends SMTP once with digest_sent idempotency, and handles failures safely", async () => {
+    const work = makeTempDir("vp-digest-");
+    const outDir = join(work, "runs");
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(
+      join(outDir, "ledger.jsonl"),
+      [
+        JSON.stringify({
+          v: 1,
+          id: "dig-1:shift:shift_started:1",
+          seq: 1,
+          ts: "2026-12-21T22:00:00Z",
+          shiftId: "dig-1",
+          agent: "shaka",
+          type: "shift_started",
+          message: "Shift started",
+        }),
+        JSON.stringify({
+          v: 1,
+          id: "dig-1:shift:shift_ended:1",
+          seq: 2,
+          ts: "2026-12-21T23:00:00Z",
+          shiftId: "dig-1",
+          agent: "shaka",
+          type: "shift_ended",
+          message: "Shift ended",
+        }),
+      ].join("\n") + "\n",
+      "utf8"
+    );
+
+    expect(
+      (await runDigestCommand(["--shift-id", "missing", "--out", join(work, "missing")], REPO_ROOT))
+        .exitCode
+    ).toBe(2);
+
+    const noSend = await runDigestCommand(
+      ["--shift-id", "dig-1", "--out", outDir, "--no-digest-send"],
+      REPO_ROOT
+    );
+    expect(noSend.exitCode).toBe(0);
+    expect(existsSync(join(outDir, "digest.html"))).toBe(true);
+    expect(existsSync(join(outDir, "digest.txt"))).toBe(true);
+
+    let connections = 0;
+    let receivedData = "";
+    const server = createServer((socket) => {
+      connections += 1;
+      let buf = "";
+      let inData = false;
+      socket.on("error", () => {
+        // ignore client teardown race on Windows loopback
+      });
+      socket.write("220 vegapunk-mock-smtp ESMTP\r\n");
+      socket.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        if (inData) {
+          const endIdx = buf.indexOf("\r\n.\r\n");
+          if (endIdx !== -1) {
+            receivedData += buf.slice(0, endIdx);
+            buf = buf.slice(endIdx + 5);
+            inData = false;
+            socket.write("250 2.0.0 Queued\r\n");
+          }
+          return;
+        }
+        let nl = buf.indexOf("\n");
+        while (nl >= 0) {
+          const line = buf.slice(0, nl).replace(/\r$/, "");
+          buf = buf.slice(nl + 1);
+          if (line.startsWith("EHLO")) {
+            socket.write("250-vegapunk-mock-smtp\r\n250 AUTH PLAIN\r\n");
+          } else if (line.startsWith("AUTH PLAIN")) {
+            socket.write("235 2.7.0 Auth OK\r\n");
+          } else if (line.startsWith("MAIL FROM:") || line.startsWith("RCPT TO:")) {
+            socket.write("250 2.1.0 OK\r\n");
+          } else if (line === "DATA") {
+            inData = true;
+            socket.write("354 End data with <CR><LF>.<CR><LF>\r\n");
+            break;
+          } else if (line === "QUIT") {
+            socket.write("221 Bye\r\n");
+            socket.end();
+          }
+          nl = buf.indexOf("\n");
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    const smtpEnv = {
+      DIGEST_SMTP_URL: `smtp://bot:supersecret@127.0.0.1:${port}`,
+      DIGEST_TO: "alice@example.com, bob@example.com",
+      DIGEST_FROM: "nightshift@example.com",
+    };
+
+    try {
+      const first = await runDigestCommand(["--shift-id", "dig-1", "--out", outDir], REPO_ROOT, {
+        env: smtpEnv,
+        allowStartTls: false,
+      });
+      expect(first.exitCode).toBe(0);
+      expect(first.digestDelivery?.status).toBe("sent");
+      expect(first.digestDelivery?.recipients).toBe(2);
+      expect(connections).toBe(1);
+      expect(receivedData).toContain("Content-Type: multipart/alternative");
+      expect(receivedData).toContain("THE NIGHT SHIFT DIGEST");
+
+      const ledgerAfter = readLedger(join(outDir, "ledger.jsonl"));
+      const sentEv = ledgerAfter.find((e) => e.type === "digest_sent");
+      expect(sentEv).toBeDefined();
+      expect(sentEv?.message).not.toContain("alice@example.com");
+
+      const dup = await runDigestCommand(["--shift-id", "dig-1", "--out", outDir], REPO_ROOT, {
+        env: smtpEnv,
+        allowStartTls: false,
+      });
+      expect(dup.exitCode).toBe(0);
+      expect(dup.digestDelivery?.status).toBe("skipped_duplicate");
+      expect(connections).toBe(1);
+
+      const failRes = await runDigestCommand(
+        ["--shift-id", "dig-1", "--out", outDir, "--force-digest"],
+        REPO_ROOT,
+        {
+          env: {
+            DIGEST_SMTP_URL: "smtp://bot:secretpass123@127.0.0.1:1",
+            DIGEST_TO: "alice@example.com",
+          },
+          sendImpl: async () => {
+            throw new Error("Connection refused to smtp://bot:secretpass123@127.0.0.1:1");
+          },
+        }
+      );
+      expect(failRes.exitCode).toBe(0);
+      expect(failRes.digestDelivery?.status).toBe("failed");
+      expect(failRes.digestDelivery?.error).not.toContain("secretpass123");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

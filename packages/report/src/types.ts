@@ -230,6 +230,9 @@ export interface MorningReportOutput {
   markdown: string;
   html: string;
   discordMessage: string;
+  digestSubject?: string;
+  digestHtml?: string;
+  digestText?: string;
   comicSvg?: string;
   sonarEvidence?: SonarBeforeAfterEvidence;
   satelliteNotes?: Record<ReportSatelliteKey, string>;

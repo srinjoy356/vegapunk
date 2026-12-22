@@ -50,6 +50,7 @@ export const EVENT_TYPES = [
   "budget_update",
   "patrol_tick",
   "report_written",
+  "digest_sent",
   "shift_ended",
   "chaos_injected",
   "agent_handoff",
