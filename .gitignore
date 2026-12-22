@@ -60,3 +60,4 @@ scripts/card.mjs
 scripts/create-shortcut.ps1
 scripts/sync-agents.mjs
 *.lock
+.vercel
