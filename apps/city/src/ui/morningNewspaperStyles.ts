@@ -46,7 +46,8 @@ export const MORNING_NEWSPAPER_CSS = `@import url('https://fonts.googleapis.com/
 .mnp .box{border:3px double #4a4032;padding:10px}
 .mnp article{position:relative;min-width:0;font-size:11.5px}
 .mnp h4{font-size:14px;overflow-wrap:anywhere}
-.mnp .grid h4{margin-right:56px;min-height:40px}
+.mnp .grid h4,.mnp .lineup-card h4,.mnp .wanted-card h4{margin-right:70px;min-height:40px}
+.mnp .lineup-card,.mnp .wanted-card{position:relative}
 .mnp .stamp{position:absolute;top:8px;right:4px;border:2px solid;border-radius:4px;padding:1px 4px;font-size:10px;font-style:normal;text-align:center;transform:rotate(12deg);opacity:.75;color:#6e2f25}
 .mnp .clip{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;height:62px;margin:6px 0;overflow-wrap:anywhere}
 .mnp details p{margin-top:6px;overflow-wrap:anywhere}

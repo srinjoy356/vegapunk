@@ -459,6 +459,45 @@ describe("city: extracted screen views", () => {
         message: "Edison produced fix",
         evidence: { costUsd: 0.0885 },
       },
+      {
+        v: 1 as const,
+        id: "dup:VP-2:tests_green:1",
+        seq: 3,
+        ts: "2026-12-21T00:11:00Z",
+        shiftId: "dup-cost",
+        agent: "pythagoras" as const,
+        type: "gate_result" as const,
+        issueKey: "VP-2",
+        state: "MERGED" as const,
+        message: "tests_green: pass",
+        data: { gate: { gateId: "tests_green", status: "pass" } },
+      },
+      {
+        v: 1 as const,
+        id: "dup:VP-2:scope_ok:1",
+        seq: 4,
+        ts: "2026-12-21T00:11:01Z",
+        shiftId: "dup-cost",
+        agent: "pythagoras" as const,
+        type: "gate_result" as const,
+        issueKey: "VP-2",
+        state: "MERGED" as const,
+        message: "scope_ok: pass",
+        data: { gate: { gateId: "scope_ok", status: "pass" } },
+      },
+      {
+        v: 1 as const,
+        id: "dup:VP-2:sonar_pr_gate:1",
+        seq: 5,
+        ts: "2026-12-21T00:11:02Z",
+        shiftId: "dup-cost",
+        agent: "pythagoras" as const,
+        type: "gate_result" as const,
+        issueKey: "VP-2",
+        state: "MERGED" as const,
+        message: "sonar_pr_gate: pass",
+        data: { gate: { gateId: "sonar_pr_gate", status: "pass" } },
+      },
     ];
     const dedupVm = buildMorningNewspaperViewModel({
       report: generateMorningReport(singleSpendEvents),
@@ -469,6 +508,7 @@ describe("city: extracted screen views", () => {
     expect(dedupVm.thermalReceipt.items[0]?.amount).toBe("$0.09");
     expect(dedupVm.thermalReceipt.totalUsd).toBe("$0.09");
     expect(dedupVm.dispatchLabel).toBe("LEDGER-PROVENANCED DISPATCH");
+    expect(dedupVm.bouncerFunnel.find((s) => s.label === "Merged Inside")?.count).toBe(1);
   });
 
   it("renders empty-state views cleanly without crashing", () => {
