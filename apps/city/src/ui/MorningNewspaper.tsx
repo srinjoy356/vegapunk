@@ -121,7 +121,14 @@ export function MorningNewspaper({
           <div className="dateline">
             <b>{model.volLabel}</b>
             <i>•</i>
-            <b>{model.dateLabel}</b>
+            <b className="dateline-date">
+              <span>{model.dateLabel}</span>
+              {model.shiftTimeLabel && (
+                <span className="dateline-window" data-testid="newspaper-shift-window">
+                  {model.shiftTimeLabel}
+                </span>
+              )}
+            </b>
             <i>•</i>
             <b>{model.dispatchLabel}</b>
           </div>

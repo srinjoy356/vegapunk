@@ -12,7 +12,10 @@ export const MORNING_NEWSPAPER_CSS = `@import url('https://fonts.googleapis.com/
 .mnp .orn img{height:38px}
 .mnp h2,.mnp h3,.mnp h4,.mnp nav,.mnp .dateline,.mnp dl,.mnp button,.mnp summary,.mnp .stamp,.mnp footer,.mnp .bar span,.mnp small,.mnp .btn-link{font-family:Oswald,'Arial Narrow',sans-serif}
 .mnp .sub{text-align:center;font-style:italic;font-size:17px}
-.mnp .dateline,.mnp nav{display:flex;justify-content:space-between;border-top:3px double;padding:6px 12px;margin-top:8px;font-size:15px}
+.mnp .dateline,.mnp nav{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:3px double;padding:6px 12px;margin-top:8px;font-size:15px}
+.mnp .dateline-date{display:inline-flex;align-items:center;gap:10px;white-space:nowrap}
+.mnp .dateline-window{border-left:1.5px solid #4a352080;padding-left:10px;letter-spacing:.04em;opacity:.92}
+.mnp.is-night-edition .dateline-window{border-color:#94a3b880}
 .mnp nav{justify-content:center;gap:38px;border-top-width:1px;border-bottom:3px double;margin:0}
 .mnp a{color:inherit;text-decoration:none}
 .mnp .headline{font-size:62px;text-align:center;line-height:1.25;margin-top:8px;white-space:nowrap}

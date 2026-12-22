@@ -334,6 +334,7 @@ export interface MorningNewspaperViewModel {
   subhead: string;
   volLabel: string;
   dateLabel: string;
+  shiftTimeLabel: string;
   dispatchLabel: string;
   headline: string;
   deck: string;
@@ -407,6 +408,51 @@ function escapeHtmlWithRedactions(value: string): string {
         : escapeHtml(seg.value)
     )
     .join("");
+}
+
+function formatShortMonthDay(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return "";
+  }
+  return parsed
+    .toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    })
+    .toUpperCase();
+}
+
+function extractIsoCalendarDate(iso: string): string {
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(iso);
+  return match?.[1] ?? "";
+}
+
+/** Formats the shift's exact start and end timestamp window for the broadsheet dateline. */
+export function formatShiftTimeWindow(
+  startedAt: string | null,
+  endedAt: string | null,
+  events: readonly ContractLedgerEvent[]
+): string {
+  const startIso = startedAt ?? events[0]?.ts ?? null;
+  if (!startIso) {
+    return "";
+  }
+  const startClock = formatShortTime(startIso);
+  if (endedAt) {
+    const endClock = formatShortTime(endedAt);
+    const startDay = extractIsoCalendarDate(startIso);
+    const endDay = extractIsoCalendarDate(endedAt);
+    if (startDay && endDay && startDay !== endDay) {
+      return `${formatShortMonthDay(startIso)} ${startClock} – ${formatShortMonthDay(endedAt)} ${endClock}`;
+    }
+    return `${startClock} – ${endClock}`;
+  }
+  const lastTs = events.length > 0 ? events[events.length - 1]!.ts : null;
+  if (lastTs && lastTs !== startIso) {
+    return `${startClock} – ${formatShortTime(lastTs)} (LIVE)`;
+  }
+  return `${startClock} – LIVE`;
 }
 
 function formatDispatchDate(iso: string | null): string {
@@ -1016,6 +1062,7 @@ export function buildMorningNewspaperViewModel(params: {
     subhead: subheadParts.join(" • "),
     volLabel: `VOL. 124, NO. ${Math.max(1, s.attempted)}`,
     dateLabel: formatDispatchDate(s.startedAt ?? s.endedAt),
+    shiftTimeLabel: formatShiftTimeWindow(s.startedAt, s.endedAt, events),
     dispatchLabel: "LEDGER-PROVENANCED DISPATCH",
     headline: buildHeadline(s),
     deck: `Night shift burned ${s.debtMinutesBurned}m ledger debt across ${s.attempted} attempted issue(s) on ${projectKey ?? "the target fork"} for $${s.costUsd.toFixed(2)}.`,
@@ -1235,7 +1282,7 @@ export function buildMorningNewspaperHtml(
     <header>
       <h1 class="mast" aria-label="Vegapunk, Egghead City Office: Morning Newspaper"><img src="${escapeHtml(resolveAsset("masthead.png"))}" alt="" /><img class="logo" src="${escapeHtml(resolveAsset("emblem.png"))}" alt="" /></h1>
       <p class="sub">${escapeHtml(vm.subhead)}</p>
-      <div class="dateline"><b>${escapeHtml(vm.volLabel)}</b><i>•</i><b>${escapeHtml(vm.dateLabel)}</b><i>•</i><b>${escapeHtml(vm.dispatchLabel)}</b></div>
+      <div class="dateline"><b>${escapeHtml(vm.volLabel)}</b><i>•</i><b class="dateline-date"><span>${escapeHtml(vm.dateLabel)}</span>${vm.shiftTimeLabel ? `<span class="dateline-window">${escapeHtml(vm.shiftTimeLabel)}</span>` : ""}</b><i>•</i><b>${escapeHtml(vm.dispatchLabel)}</b></div>
       <nav>${navLinks}</nav>
     </header>
     <h2 class="headline" id="summary">${escapeHtml(vm.headline)}</h2>
@@ -1289,7 +1336,7 @@ export function buildMorningNewspaperMarkdown(
   ];
 
   const lines: string[] = [
-    `# EGGHEAD MORNING NEWSPAPER — ${vm.volLabel} (${vm.dateLabel})`,
+    `# EGGHEAD MORNING NEWSPAPER — ${vm.volLabel} (${vm.dateLabel}${vm.shiftTimeLabel ? ` • ${vm.shiftTimeLabel}` : ""})`,
     "",
     ...(vm.hasSynthetic ? ["> **[SIMULATED]** Generated from synthetic ledger events.", ""] : []),
     `**${vm.subhead}**  `,
