@@ -27,7 +27,18 @@ interface ParsedSmtpUrl {
   password?: string;
 }
 
-const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+function isValidEmailAddress(value: string): boolean {
+  if (!value || value.length > 254 || /[\s<>]/.test(value)) {
+    return false;
+  }
+  const at = value.indexOf("@");
+  if (at <= 0 || at !== value.lastIndexOf("@")) {
+    return false;
+  }
+  const domain = value.slice(at + 1);
+  const dot = domain.indexOf(".");
+  return dot > 0 && dot < domain.length - 1;
+}
 
 function sanitizeHeaderValue(value: string): string {
   return value.replaceAll(/[\r\n]+/g, " ").trim();
@@ -40,7 +51,7 @@ export function parseDigestRecipients(raw: string | undefined): string[] {
   const seen = new Set<string>();
   for (const part of raw.split(",")) {
     const addr = sanitizeHeaderValue(part);
-    if (addr.length > 0 && EMAIL_RE.test(addr) && !seen.has(addr)) {
+    if (isValidEmailAddress(addr) && !seen.has(addr)) {
       seen.add(addr);
     }
   }
@@ -53,7 +64,7 @@ export function loadDigestMailConfig(
   const smtpUrl = env.DIGEST_SMTP_URL?.trim() ?? "";
   const to = parseDigestRecipients(env.DIGEST_TO);
   const rawFrom = sanitizeHeaderValue(env.DIGEST_FROM ?? "");
-  const from = EMAIL_RE.test(rawFrom) ? rawFrom : "vegapunk@localhost.localdomain";
+  const from = isValidEmailAddress(rawFrom) ? rawFrom : "vegapunk@localhost.localdomain";
 
   if (!smtpUrl || to.length === 0) {
     return {
