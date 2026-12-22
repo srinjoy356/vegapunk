@@ -244,5 +244,21 @@ describe("city: cityViewHelpers", () => {
       top: 8,
       left: 8,
     });
+    expect(
+      parseProviderState({
+        provider: "ollama",
+        profile: "ollama",
+        model: "qwen3.5:9b",
+        switchedByFallback: true,
+        activeKeyLabel: "ollama",
+      })
+    ).toEqual({
+      provider: "ollama",
+      profile: "ollama",
+      model: "qwen3.5:9b",
+      ollamaHost: "http://localhost:11434",
+      switchedByFallback: true,
+      activeKeyLabel: "ollama",
+    });
   });
 });

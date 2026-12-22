@@ -345,6 +345,8 @@ export interface TirionProviderState {
   profile: string;
   model: string;
   ollamaHost: string;
+  switchedByFallback?: boolean;
+  activeKeyLabel?: string;
 }
 
 export function nextProviderKind(current: TirionProviderKind): TirionProviderKind {
@@ -361,6 +363,10 @@ export function parseProviderState(raw: unknown): TirionProviderState | null {
     profile: rec.profile,
     model: rec.model,
     ollamaHost: typeof rec.ollamaHost === "string" ? rec.ollamaHost : "http://localhost:11434",
+    ...(rec.switchedByFallback === true ? { switchedByFallback: true } : {}),
+    ...(typeof rec.activeKeyLabel === "string" && rec.activeKeyLabel
+      ? { activeKeyLabel: rec.activeKeyLabel }
+      : {}),
   };
 }
 

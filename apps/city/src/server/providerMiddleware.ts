@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
 
@@ -9,6 +9,8 @@ export interface ProviderSettingsPayload {
   profile: string;
   model: string;
   ollamaHost: string;
+  switchedByFallback?: boolean;
+  activeKeyLabel?: string;
 }
 
 export function sanitizeModelSlug(raw: unknown): string {
@@ -21,6 +23,37 @@ export function sanitizeModelSlug(raw: unknown): string {
     }
   }
   return out;
+}
+
+function readRuntimeProviderOverride(
+  repoRoot: string,
+  defaultHost: string
+): ProviderSettingsPayload | null {
+  const runtimePath = resolve(repoRoot, ".vegapunk", "active-provider.json");
+  if (!existsSync(runtimePath)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(runtimePath, "utf8")) as Record<string, unknown>;
+    if (parsed.provider !== "ollama" && parsed.provider !== "nvidia") {
+      return null;
+    }
+    if (typeof parsed.profile !== "string" || typeof parsed.model !== "string") {
+      return null;
+    }
+    return {
+      provider: parsed.provider,
+      profile: parsed.profile,
+      model: parsed.model,
+      ollamaHost: typeof parsed.ollamaHost === "string" ? parsed.ollamaHost : defaultHost,
+      ...(parsed.switchedByFallback === true ? { switchedByFallback: true } : {}),
+      ...(typeof parsed.activeKeyLabel === "string" && parsed.activeKeyLabel
+        ? { activeKeyLabel: parsed.activeKeyLabel }
+        : {}),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function readProviderSettings(repoRoot: string): ProviderSettingsPayload {
@@ -57,7 +90,8 @@ export function readProviderSettings(repoRoot: string): ProviderSettingsPayload 
     kv.TIRION_MODEL ||
     (provider === "ollama" ? "qwen3.5:9b" : "nvidia/nemotron-3.5-lightning-30b-a3b");
   const ollamaHost = kv.OLLAMA_HOST || "http://localhost:11434";
-  return { provider, profile, model, ollamaHost };
+  const runtimeOverride = readRuntimeProviderOverride(repoRoot, ollamaHost);
+  return runtimeOverride ?? { provider, profile, model, ollamaHost };
 }
 
 export function writeProviderSettings(
@@ -105,6 +139,10 @@ export function writeProviderSettings(
     nextLines.pop();
   }
   writeFileSync(envPath, `${nextLines.join(eol)}${eol}`, "utf8");
+  const runtimePath = resolve(repoRoot, ".vegapunk", "active-provider.json");
+  if (existsSync(runtimePath)) {
+    rmSync(runtimePath, { force: true });
+  }
   return { provider, profile, model, ollamaHost };
 }
 

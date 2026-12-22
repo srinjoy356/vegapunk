@@ -12,10 +12,16 @@ import { createFakePorts } from "@vegapunk/testing";
 import { buildDigestMimePayload, parseSmtpUrl } from "./digest-mailer.js";
 import { loadLocalNewspaperAssetsFromDisk } from "./newspaper-snapshot.js";
 import {
+  activeProviderFilePath,
   applyShiftProviderOverrides,
+  clearActiveProviderRuntimeState,
   ensureTargetRepoClone,
   loadLocalEnv,
+  resolveNvidiaApiKeys,
+  resolvePrimaryNvidiaApiKey,
   resolveProviderPreset,
+  resolveShiftTargetChain,
+  resolveTirionConfigSet,
   runCli,
   runDigestCommand,
   runDoctorCommand,
@@ -27,6 +33,7 @@ import {
   runSnapshotCommand,
   runStatusCommand,
   upsertEnvKeys,
+  writeActiveProviderRuntimeState,
 } from "./vegapunk.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -1413,5 +1420,69 @@ describe("scripts/vegapunk CLI", () => {
     expect(digRes.exitCode).toBe(0);
     expect(digRes.digestDelivery?.status).toBe("sent");
     expect(seenInlinePng).toBe(true);
+  });
+
+  it("orders NVIDIA_API_KEY_1..3 before Ollama fallback, detects config sets, and manages active-provider runtime file", () => {
+    const keys = resolveNvidiaApiKeys({
+      NVIDIA_API_KEY: "nvapi-fallback-bare",
+      NVIDIA_API_KEY_1: "nvapi-first-key",
+      NVIDIA_API_KEY_2: "nvapi-second-key",
+      NVIDIA_API_KEY_3: "nvapi-third-key",
+    });
+    expect(keys.map((k) => k.label)).toEqual(["key-1", "key-2", "key-3", "default"]);
+    expect(resolvePrimaryNvidiaApiKey({
+      NVIDIA_API_KEY_2: "nvapi-2",
+      NVIDIA_API_KEY_1: "nvapi-1",
+    })).toBe("nvapi-1");
+
+    const chain = resolveShiftTargetChain(
+      [],
+      {
+        TIRION_PROVIDER_PROFILE: "openai_compatible",
+        TIRION_MODEL: "nvidia/nemotron-3.5-lightning-30b-a3b",
+        NVIDIA_API_KEY_1: "nvapi-1",
+        NVIDIA_API_KEY_2: "nvapi-2",
+        NVIDIA_API_KEY_3: "nvapi-3",
+      },
+      "vegapunk_env"
+    );
+    expect(chain.primary.label).toBe("nvidia-key-1");
+    expect(chain.primary.configSet).toBe("vegapunk_env");
+    expect(chain.primary.modelEnv.NVIDIA_API_KEY).toBe("nvapi-1");
+    expect(chain.fallbackChain.map((t) => t.label)).toEqual([
+      "nvidia-key-2",
+      "nvidia-key-3",
+      "ollama",
+    ]);
+    expect(chain.fallbackChain[2]?.providerProfile).toBe("ollama");
+
+    const ollamaChain = resolveShiftTargetChain(
+      [],
+      { TIRION_PROVIDER_PROFILE: "ollama", TIRION_MODEL: "qwen3.5:9b" },
+      "vegapunk_env"
+    );
+    expect(ollamaChain.primary.label).toBe("ollama");
+    expect(ollamaChain.fallbackChain).toEqual([]);
+
+    const cfgDir = makeTempDir("vp-tirion-cfg-");
+    const settingsDir = join(cfgDir, "Tirion", "config");
+    mkdirSync(settingsDir, { recursive: true });
+    writeFileSync(join(settingsDir, "user-settings.toml"), "[config_sets.vegapunk_env]\n", "utf8");
+    expect(resolveTirionConfigSet({ LOCALAPPDATA: cfgDir })).toBe("vegapunk_env");
+    expect(resolveTirionConfigSet({ TIRION_CONFIG_SET: "custom_set" })).toBe("custom_set");
+
+    const runtimeDir = makeTempDir("vp-runtime-prov-");
+    const writtenPath = writeActiveProviderRuntimeState(runtimeDir, {
+      provider: "ollama",
+      profile: "ollama",
+      model: "qwen3.5:9b",
+      ollamaHost: "http://localhost:11434",
+      switchedByFallback: true,
+      activeKeyLabel: "ollama",
+    });
+    expect(writtenPath).toBe(activeProviderFilePath(runtimeDir));
+    expect(existsSync(writtenPath)).toBe(true);
+    clearActiveProviderRuntimeState(runtimeDir);
+    expect(existsSync(writtenPath)).toBe(false);
   });
 });

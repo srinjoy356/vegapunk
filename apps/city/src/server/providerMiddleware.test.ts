@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,5 +118,47 @@ describe("city: providerMiddleware", () => {
     expect(invokeMiddleware(mw, "POST", "{bad-json").statusCode).toBe(400);
     expect(invokeMiddleware(mw, "POST", "x".repeat(2500)).statusCode).toBe(413);
     expect(invokeMiddleware(mw, "DELETE").statusCode).toBe(405);
+  });
+
+  it("overlays .vegapunk/active-provider.json on GET and clears it on manual switch", () => {
+    const work = makeWorkDir();
+    writeFileSync(
+      join(work, ".env"),
+      "TIRION_PROVIDER_PROFILE=openai_compatible\nTIRION_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b\n",
+      "utf8"
+    );
+    mkdirSync(join(work, ".vegapunk"), { recursive: true });
+    writeFileSync(
+      join(work, ".vegapunk", "active-provider.json"),
+      JSON.stringify({
+        provider: "ollama",
+        profile: "ollama",
+        model: "qwen3.5:9b",
+        switchedByFallback: true,
+        activeKeyLabel: "ollama",
+      }),
+      "utf8"
+    );
+
+    const mw = createProviderMiddleware(work);
+    const getRes = invokeMiddleware(mw, "GET");
+    expect(getRes.statusCode).toBe(200);
+    expect(getRes.json).toEqual({
+      provider: "ollama",
+      profile: "ollama",
+      model: "qwen3.5:9b",
+      ollamaHost: "http://localhost:11434",
+      switchedByFallback: true,
+      activeKeyLabel: "ollama",
+    });
+
+    const resetRes = invokeMiddleware(mw, "POST", JSON.stringify({ provider: "nvidia" }));
+    expect(resetRes.statusCode).toBe(200);
+    expect(readProviderSettings(work)).toEqual({
+      provider: "nvidia",
+      profile: "openai_compatible",
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+      ollamaHost: "http://localhost:11434",
+    });
   });
 });
