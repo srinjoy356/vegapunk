@@ -1,7 +1,9 @@
 import type { LedgerEvent as ContractLedgerEvent } from "@vegapunk/contract";
 import {
+  isCompliantSatelliteNote,
   sanitizeFailureDetail,
   type MorningReportOutput,
+  type MorningReportSummary,
   type SonarBeforeAfterEvidence,
 } from "@vegapunk/report";
 import type { AgentId } from "./city-types.js";
@@ -36,6 +38,90 @@ const PORTRAIT_BY_AGENT: Record<AgentId, string> = {
   atlas: "portrait_b0c6fc.png",
 };
 
+const REDACTION_MARKERS = [
+  "[LOCAL_PATH]",
+  "[REDACTED_TOKEN]",
+  "[REDACTED_EMAIL]",
+  "[REDACTED_PATH]",
+] as const;
+
+export const DEADPAN_COLUMNIST_QUIPS: Record<
+  AgentId,
+  { active: string; calm: string; standby: string }
+> = {
+  shaka: {
+    active: "Reviewed the queue, picked what looked safe, regretted nothing. Mostly.",
+    calm: "Triaged candidates, avoided known conflicts, kept the desk dry.",
+    standby: "Scanned the backlog desk and kept the chair warm.",
+  },
+  edison: {
+    active: "Fixed with confidence. Confidence was not requested.",
+    calm: "Patched the assigned file in a clean worktree and stepped away.",
+    standby: "Kept worktrees swept while awaiting assignments.",
+  },
+  pythagoras: {
+    active: "Trusts nothing, including Edison.",
+    calm: "Checked local suites and waited out SonarQube without blinking.",
+    standby: "Guarded the verification door with the velvet rope latched.",
+  },
+  lilith: {
+    active: "Sees danger in every span. Is not always wrong.",
+    calm: "Reviewed diffs for fragile assumptions and cleared safe merges.",
+    standby: "Kept watch for stray accessible spans in the queue.",
+  },
+  york: {
+    active: "Counted every token and would like that noted.",
+    calm: "Tracked spend per issue and kept the ledger balanced.",
+    standby: "Watched the token meter idle under the cap.",
+  },
+  atlas: {
+    active: "Reverted a merge without hesitation or apology.",
+    calm: "Patrolled the target branch through sunrise with clear checks.",
+    standby: "Maintained watch on the main dock until morning.",
+  },
+};
+
+export type TextSegment =
+  | { kind: "text"; value: string }
+  | { kind: "redact"; value: string };
+
+export interface NewspaperFiveLineRow {
+  label: string;
+  value: string;
+  eventId: string;
+}
+
+export interface NewspaperBriefCard {
+  title: string;
+  text: string;
+  eventId: string;
+  badgeText?: string;
+  badgeTone?: "merged" | "rejected" | "human" | "reverted";
+}
+
+export interface NewspaperBouncerStage {
+  label: string;
+  count: number;
+  dropped: number;
+  percent: number;
+  eventId: string;
+}
+
+export interface NewspaperReceiptLine {
+  label: string;
+  amount: string;
+  eventId: string;
+}
+
+export interface NewspaperThermalReceipt {
+  items: readonly NewspaperReceiptLine[];
+  attempted: number;
+  merged: number;
+  costPerMerge: string;
+  totalUsd: string;
+  eventId: string;
+}
+
 export interface NewspaperStatGroup {
   title: string;
   subtitle: string;
@@ -48,8 +134,12 @@ export interface NewspaperIncidentItem {
   time: string;
   stampFile: string;
   stampAlt: string;
+  verdictLabel: string;
+  verdictTone: "rejected" | "reverted" | "human";
   clipText: string;
   detailText: string;
+  debtMinutes: number;
+  isWanted: boolean;
 }
 
 export interface NewspaperEvidenceCard {
@@ -57,9 +147,13 @@ export interface NewspaperEvidenceCard {
   isMerged: boolean;
   stampFile: string;
   stampAlt: string;
+  verdictLabel: string;
+  verdictTone: "merged" | "human";
   testsLabel: string;
   debtLabel: string;
+  allegedCrime: string;
   bodyText: string;
+  eventId: string;
   prUrl?: string;
   sonarUrl?: string;
 }
@@ -70,26 +164,49 @@ export interface NewspaperCrewItem {
   role: string;
   eventCount: number;
   portraitFile: string;
-  message: string;
+  columnistQuip: string;
+  factualLine: string;
   footerTag: string;
+  eventId: string;
+}
+
+export interface NewspaperCctvItem {
+  id: string;
+  cameraLabel: string;
+  time: string;
+  caption: string;
 }
 
 export interface MorningNewspaperViewModel {
   shiftId: string;
   hasSynthetic: boolean;
+  motto: string;
+  priceLabel: string;
   subhead: string;
   volLabel: string;
   dateLabel: string;
   dispatchLabel: string;
   headline: string;
   deck: string;
+  fiveLineSummary: readonly NewspaperFiveLineRow[];
   figcaption: string;
   leadStory: string;
   economicsStory: string[];
+  correctionNotice: NewspaperBriefCard;
+  obituaries: readonly NewspaperBriefCard[];
+  awards: readonly NewspaperBriefCard[];
+  classifieds: NewspaperBriefCard;
+  weather: NewspaperBriefCard;
+  quoteOfTheNight: NewspaperBriefCard | null;
+  rateLimitWire: NewspaperBriefCard;
+  bouncerFunnel: readonly NewspaperBouncerStage[];
+  thermalReceipt: NewspaperThermalReceipt;
+  cctvFrames: readonly NewspaperCctvItem[];
   dispatchQuote: string;
   stats: readonly NewspaperStatGroup[];
   incidentCount: number;
   incidents: readonly NewspaperIncidentItem[];
+  wantedPosters: readonly NewspaperIncidentItem[];
   needsHumanCount: number;
   mergedCount: number;
   evidenceCards: readonly NewspaperEvidenceCard[];
@@ -104,6 +221,43 @@ function escapeHtml(value: string): string {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+/** Splits text on scrubbed redaction markers so callers can render black censor bars safely. */
+export function splitRedactedSegments(text: string): TextSegment[] {
+  const out: TextSegment[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    let bestIdx = -1;
+    let bestMarker = "";
+    for (const marker of REDACTION_MARKERS) {
+      const found = text.indexOf(marker, cursor);
+      if (found !== -1 && (bestIdx === -1 || found < bestIdx)) {
+        bestIdx = found;
+        bestMarker = marker;
+      }
+    }
+    if (bestIdx === -1) {
+      out.push({ kind: "text", value: text.slice(cursor) });
+      break;
+    }
+    if (bestIdx > cursor) {
+      out.push({ kind: "text", value: text.slice(cursor, bestIdx) });
+    }
+    out.push({ kind: "redact", value: bestMarker });
+    cursor = bestIdx + bestMarker.length;
+  }
+  return out;
+}
+
+function escapeHtmlWithRedactions(value: string): string {
+  return splitRedactedSegments(value)
+    .map((seg) =>
+      seg.kind === "redact"
+        ? `<mark class="mnp-redact" title="Scrubbed by ledger privacy filter">████████</mark>`
+        : escapeHtml(seg.value)
+    )
+    .join("");
 }
 
 function formatDispatchDate(iso: string | null): string {
@@ -124,110 +278,377 @@ function formatDispatchDate(iso: string | null): string {
     .toUpperCase();
 }
 
-function buildLatestTagByAgent(
+function formatSubheadShiftLabel(shiftId: string): string {
+  const upper = shiftId.toUpperCase();
+  return upper.startsWith("SHIFT") ? `EDITION ${upper}` : `SHIFT ${upper}`;
+}
+
+function findLastEventId(
+  events: readonly ContractLedgerEvent[],
+  predicate: (ev: ContractLedgerEvent) => boolean,
+  fallbackId: string
+): string {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    if (predicate(events[i]!)) {
+      return events[i]!.id;
+    }
+  }
+  return fallbackId;
+}
+
+function buildLatestEventByAgent(
   events: readonly ContractLedgerEvent[],
   fallbackShiftId: string
-): Partial<Record<AgentId, string>> {
-  const tags: Partial<Record<AgentId, string>> = {};
+): Record<AgentId, { tag: string; eventId: string }> {
+  const fallbackEvent = events[events.length - 1]?.id ?? `${fallbackShiftId}:shift:0`;
+  const result = {} as Record<AgentId, { tag: string; eventId: string }>;
+  for (const id of Object.keys(AGENTS) as AgentId[]) {
+    result[id] = { tag: fallbackShiftId.toUpperCase(), eventId: fallbackEvent };
+  }
   for (const ev of events) {
     const agent = ev.agent as AgentId;
-    if (agent in AGENTS && ev.issueKey) {
-      tags[agent] = ev.issueKey;
+    if (agent in AGENTS) {
+      result[agent] = {
+        tag: (ev.issueKey ?? fallbackShiftId).toUpperCase(),
+        eventId: ev.id,
+      };
     }
   }
-  for (const id of Object.keys(AGENTS) as AgentId[]) {
-    if (!tags[id]) {
-      tags[id] = fallbackShiftId;
+  return result;
+}
+
+function buildHeadline(s: MorningReportSummary): string {
+  if (s.attempted === 0) {
+    return "Night Watch Logs 0 Candidates; Crew Stays on Standby";
+  }
+  return `Night Shift Merges ${s.merged}, Rejects ${s.rejected}, Reverts ${s.rolledBack}; Nobody Wakes Anyone Up`;
+}
+
+function buildCorrectionNotice(
+  s: MorningReportSummary,
+  sonarEvidence: SonarBeforeAfterEvidence | null,
+  shiftEndEventId: string
+): NewspaperBriefCard {
+  const b = sonarEvidence?.before;
+  const a = sonarEvidence?.after;
+  if (b && a) {
+    const sonarReduced = b.debtMinutes - a.debtMinutes;
+    if (s.debtMinutesBurned !== sonarReduced) {
+      const sign = sonarReduced >= 0 ? `-${sonarReduced}m` : `+${Math.abs(sonarReduced)}m`;
+      return {
+        title: "Corrections & Clarifications",
+        text: `The ledger summed ${s.debtMinutesBurned}m of debt across merged fixes. SonarQube, upon main re-analysis (${b.debtMinutes}m → ${a.debtMinutes}m, net ${sign}), would like a word.`,
+        eventId: shiftEndEventId,
+      };
+    }
+    return {
+      title: "Corrections & Clarifications",
+      text: `Ledger debt summed (${s.debtMinutesBurned}m) matches SonarQube main re-analysis (${sonarReduced}m). For once, both counters agree.`,
+      eventId: shiftEndEventId,
+    };
+  }
+  return {
+    title: "Corrections & Clarifications",
+    text: `Ledger totaled ${s.debtMinutesBurned}m burned. Main before/after SonarQube snapshots were not attached for cross-examination.`,
+    eventId: shiftEndEventId,
+  };
+}
+
+function buildObituaries(events: readonly ContractLedgerEvent[], shiftEndEventId: string): NewspaperBriefCard[] {
+  const rollbacks = events.filter((ev) => ev.type === "rollback");
+  if (rollbacks.length === 0) {
+    return [
+      {
+        title: "Branch Obituary",
+        text: "No reverts filed this shift. Main remained upright through sunrise.",
+        eventId: shiftEndEventId,
+        badgeText: "MAIN INTACT",
+        badgeTone: "merged",
+      },
+    ];
+  }
+  return rollbacks.map((ev) => ({
+    title: `Obituary: ${ev.issueKey ?? "Reverted Merge"}`,
+    text: `${ev.issueKey ?? "Merged PR"}, landed earlier tonight, reverted at ${formatShortTime(ev.ts)}. Cause: ${sanitizeFailureDetail(ev.message, 150)}. Survived by revert commit.`,
+    eventId: ev.id,
+    badgeText: "REVERTED",
+    badgeTone: "reverted",
+  }));
+}
+
+function buildNightShiftAwards(
+  events: readonly ContractLedgerEvent[],
+  s: MorningReportSummary
+): NewspaperBriefCard[] {
+  const awards: NewspaperBriefCard[] = [];
+
+  const confidentReject = s.failures.find((f) => {
+    if (f.kind !== "rejected") return false;
+    const low = f.message.toLowerCase();
+    return (
+      low.includes("fixed cleanly") ||
+      low.includes("syntactically correct") ||
+      low.includes("no further action")
+    );
+  });
+  if (confidentReject) {
+    awards.push({
+      title: "Award: Most Confident Claim",
+      text: `${confidentReject.issueKey ?? "Edison"} claimed "${sanitizeFailureDetail(confidentReject.message, 130)}" right before failing verification.`,
+      eventId: confidentReject.eventId,
+      badgeText: "REJECTED",
+      badgeTone: "rejected",
+    });
+  }
+
+  const scopeCatch = events.find((ev) => {
+    const gate = ev.data?.gate as Record<string, unknown> | undefined;
+    return ev.type === "gate_result" && gate?.gateId === "scope_ok" && gate?.status === "FAIL";
+  });
+  if (scopeCatch) {
+    const gate = scopeCatch.data?.gate as Record<string, unknown>;
+    awards.push({
+      title: "Award: Best Catch",
+      text: `Pythagoras flagged unexpected file modifications on ${scopeCatch.issueKey ?? "candidate"}: ${sanitizeFailureDetail(String(gate.reason ?? scopeCatch.message), 120)}`,
+      eventId: scopeCatch.id,
+      badgeText: "BLOCKED",
+      badgeTone: "rejected",
+    });
+  }
+
+  const humanEvents = events.filter((ev) => ev.type === "queued_for_human");
+  const spanCount = humanEvents.filter((ev) =>
+    ev.message.toLowerCase().includes("span") || ev.message.toLowerCase().includes("keyboard")
+  ).length;
+  if (humanEvents.length > 0) {
+    awards.push({
+      title: "Award: Lilith's Accessibility Beat",
+      text:
+        spanCount > 0
+          ? `Asked about missing keyboard / span semantics on ${spanCount} of ${humanEvents.length} queued PR(s).`
+          : `Queued ${humanEvents.length} PR(s) for human review before touching main.`,
+      eventId: humanEvents[0]!.id,
+      badgeText: "NEEDS A HUMAN",
+      badgeTone: "human",
+    });
+  }
+  return awards;
+}
+
+function selectColumnistQuip(agent: AgentId, s: MorningReportSummary): string {
+  const pool = DEADPAN_COLUMNIST_QUIPS[agent];
+  if (s.attempted === 0) {
+    return pool.standby;
+  }
+  const activeCondition =
+    (agent === "pythagoras" && s.rejected > 0) ||
+    (agent === "edison" && s.rejected > 0) ||
+    (agent === "lilith" && s.needsHuman > 0) ||
+    (agent === "atlas" && s.rolledBack > 0) ||
+    agent === "shaka" ||
+    agent === "york";
+  const candidate = activeCondition ? pool.active : pool.calm;
+  return isCompliantSatelliteNote(candidate, s) ? candidate : pool.calm;
+}
+
+function didIssuePassGate(row: MorningReportSummary["issues"][number], gateId: string): boolean {
+  const outcome = (row.gateOutcomes ?? []).find((g) => g.gateId === gateId);
+  return outcome?.status === "PASS";
+}
+
+function buildBouncerFunnel(
+  s: MorningReportSummary,
+  shiftEndEventId: string
+): NewspaperBouncerStage[] {
+  const total = s.attempted;
+  if (total === 0) {
+    return [{ label: "Queued at Door", count: 0, dropped: 0, percent: 0, eventId: shiftEndEventId }];
+  }
+  let testsPassed = 0;
+  let scopePassed = 0;
+  let sonarPassed = 0;
+  let lilithCleared = 0;
+
+  for (const row of s.issues) {
+    const hasGates = (row.gateOutcomes?.length ?? 0) > 0;
+    const tOk = hasGates ? didIssuePassGate(row, "tests_green") : row.finalState === "MERGED" || row.finalState === "NEEDS_HUMAN";
+    const sOk = hasGates ? didIssuePassGate(row, "scope_ok") : row.finalState === "MERGED" || row.finalState === "NEEDS_HUMAN";
+    const snOk = hasGates ? didIssuePassGate(row, "sonar_pr_gate") : row.finalState === "MERGED" || row.finalState === "NEEDS_HUMAN";
+    if (tOk) testsPassed += 1;
+    if (tOk && sOk) scopePassed += 1;
+    if (tOk && sOk && snOk) sonarPassed += 1;
+    if (row.finalState === "MERGED" || row.finalState === "ROLLED_BACK") lilithCleared += 1;
+  }
+
+  const rawStages = [
+    ["Claimed at Door", total],
+    ["Tests Green", testsPassed],
+    ["Scope Checked", scopePassed],
+    ["Sonar PR Gate", sonarPassed],
+    ["Lilith Cleared", lilithCleared],
+    ["Merged Inside", s.merged],
+  ] as const;
+
+  let prev = total;
+  return rawStages.map(([label, rawCount]) => {
+    const count = Math.min(prev, rawCount);
+    const dropped = Math.max(0, prev - count);
+    prev = count;
+    return {
+      label,
+      count,
+      dropped,
+      percent: Math.round((count / total) * 100),
+      eventId: shiftEndEventId,
+    };
+  });
+}
+
+function buildThermalReceipt(
+  s: MorningReportSummary,
+  events: readonly ContractLedgerEvent[],
+  shiftEndEventId: string
+): NewspaperThermalReceipt {
+  const latestByIssue = new Map<string, string>();
+  for (const ev of events) {
+    if (ev.issueKey) latestByIssue.set(ev.issueKey, ev.id);
+  }
+  const pricedRows = [...s.issues]
+    .filter((i) => i.costUsd > 0)
+    .sort((a, b) => b.costUsd - a.costUsd)
+    .slice(0, 6)
+    .map((i) => ({
+      label: `${i.issueKey} (${i.finalState})`,
+      amount: `$${i.costUsd.toFixed(2)}`,
+      eventId: latestByIssue.get(i.issueKey) ?? shiftEndEventId,
+    }));
+
+  if (pricedRows.length === 0) {
+    pricedRows.push({
+      label: `SHIFT ${s.shiftId} COMPUTE`,
+      amount: `$${s.costUsd.toFixed(2)}`,
+      eventId: shiftEndEventId,
+    });
+  }
+  const costPerMerge =
+    s.merged > 0 ? `$${(s.costUsd / s.merged).toFixed(2)}` : "N/A (0 merged)";
+  return {
+    items: pricedRows,
+    attempted: s.attempted,
+    merged: s.merged,
+    costPerMerge,
+    totalUsd: `$${s.costUsd.toFixed(2)}`,
+    eventId: shiftEndEventId,
+  };
+}
+
+function buildWeatherAndClassifieds(
+  events: readonly ContractLedgerEvent[],
+  s: MorningReportSummary,
+  shiftEndEventId: string
+): { weather: NewspaperBriefCard; classifieds: NewspaperBriefCard } {
+  const patrolCount = events.filter((e) => e.type === "patrol_tick").length;
+  const lastRollback = [...events].reverse().find((e) => e.type === "rollback");
+  const lastCrash = [...events].reverse().find((e) => e.type === "crash_detected" || e.type === "chaos_injected");
+  let weatherText = `Clear skies across ${patrolCount} patrol tick(s); main checks stayed green.`;
+  let weatherId = findLastEventId(events, (e) => e.type === "patrol_tick", shiftEndEventId);
+
+  if (lastRollback) {
+    weatherText = `Mostly green, with a red front over main at ${formatShortTime(lastRollback.ts)}. Revert moved in, clearing.`;
+    weatherId = lastRollback.id;
+  } else if (lastCrash) {
+    weatherText = `Green overall with ${s.crashes} sudden blackout front(s) around ${formatShortTime(lastCrash.ts)}; daemon resumed cleanly.`;
+    weatherId = lastCrash.id;
+  }
+
+  const lastHumanId = findLastEventId(events, (e) => e.type === "queued_for_human", shiftEndEventId);
+  const classifiedText =
+    s.needsHuman > 0
+      ? `WANTED: A human with a free evening to review ${s.needsHuman} accessibility/risk PR(s). Lilith will be supervising. Pays in gratitude.`
+      : "POSITIONS FILLED: Zero PRs awaiting human review in this edition. Lilith found nothing ambiguous.";
+
+  return {
+    weather: { title: "CI Weather Desk", text: weatherText, eventId: weatherId },
+    classifieds: { title: "Classifieds", text: classifiedText, eventId: lastHumanId },
+  };
+}
+
+function buildQuoteAndRateLimit(
+  events: readonly ContractLedgerEvent[],
+  s: MorningReportSummary,
+  shiftEndEventId: string
+): { quote: NewspaperBriefCard | null; rateWire: NewspaperBriefCard } {
+  const candidates = events.filter(
+    (e) => e.type === "issue_rejected" || e.type === "queued_for_human" || e.type === "pr_merged"
+  );
+  const picked = candidates[0];
+  let quote: NewspaperBriefCard | null = null;
+  if (picked) {
+    const tone =
+      picked.type === "pr_merged" ? "merged" : picked.type === "queued_for_human" ? "human" : "rejected";
+    const stamp = tone === "merged" ? "MERGED" : tone === "human" ? "NEEDS A HUMAN" : "REJECTED";
+    quote = {
+      title: "Quote of the Night",
+      text: `“${sanitizeFailureDetail(picked.message, 175)}”`,
+      eventId: picked.id,
+      badgeText: stamp,
+      badgeTone: tone,
+    };
+  }
+
+  let retryMentions = 0;
+  let rateEventId = shiftEndEventId;
+  let fallbackPair = "";
+  for (const ev of events) {
+    const raw = ev.message;
+    const low = raw.toLowerCase();
+    if (low.includes("retrying in") || low.includes("rate limited")) {
+      retryMentions += 1;
+      rateEventId = ev.id;
+    }
+    const fbIdx = raw.indexOf("[fallback ");
+    if (fbIdx !== -1 && !fallbackPair) {
+      const endIdx = raw.indexOf(":", raw.indexOf("->", fbIdx));
+      if (endIdx !== -1) {
+        fallbackPair = raw.slice(fbIdx + 10, endIdx).trim();
+        rateEventId = ev.id;
+      }
     }
   }
-  return tags;
+  const rateText =
+    retryMentions > 0 || fallbackPair
+      ? `Provider said 'retrying in 0s' (${retryMentions} logged event(s)). ${fallbackPair ? `Fallback tripped: ${fallbackPair}.` : "Fallback engaged."}`
+      : `Provider responded cleanly across ${s.attempted} issue(s); 0 rate-limit retries logged.`;
+
+  return {
+    quote,
+    rateWire: { title: "Rate-Limit Wire", text: rateText, eventId: rateEventId },
+  };
 }
 
-function buildHeadline(attempted: number, merged: number, needsHuman: number): string {
-  if (attempted === 0) {
-    return "NIGHT WATCH STANDBY — AWAITING SHIFT";
-  }
-  if (needsHuman > 0) {
-    return `${merged} MERGED, ${needsHuman} AWAIT HUMAN REVIEW`;
-  }
-  return `${merged} MERGED OF ${attempted} ATTEMPTED`;
-}
-
-function buildEconomicsParagraphs(
-  costUsd: number,
-  debtMinutesBurned: number,
-  attempted: number,
+function buildEconomicsStory(
+  s: MorningReportSummary,
   sonarEvidence: SonarBeforeAfterEvidence | null
 ): string[] {
   const out = [
-    `Total expenditure recorded at $${costUsd.toFixed(2)} with ${debtMinutesBurned}m of technical debt burned.`,
+    `Ledger billed $${s.costUsd.toFixed(2)} across ${s.attempted} attempted issue(s) (${s.debtMinutesBurned}m ledger debt summed across merged fixes).`,
   ];
   if (sonarEvidence?.before && sonarEvidence?.after) {
     const b = sonarEvidence.before;
     const a = sonarEvidence.after;
     out.push(
-      `SonarQube issues moved from ${b.totalIssues} to ${a.totalIssues} (${b.debtMinutes}m to ${a.debtMinutes}m debt), with ${a.bugs} / ${a.vulnerabilities} bugs/vulns and code smells ${b.codeSmells} to ${a.codeSmells}.`
+      `SonarQube main branch moved ${b.totalIssues} → ${a.totalIssues} issues (${b.debtMinutes}m → ${a.debtMinutes}m debt; ${a.bugs}/${a.vulnerabilities} bugs/vulns; code smells ${b.codeSmells} → ${a.codeSmells}).`
     );
   } else if (sonarEvidence?.before || sonarEvidence?.after) {
     const snap = (sonarEvidence.after ?? sonarEvidence.before)!;
-    out.push(
-      `SonarQube snapshot (${snap.projectKey}) recorded ${snap.totalIssues} total issues (${snap.debtMinutes}m debt, ${snap.bugs}/${snap.vulnerabilities} bugs/vulns).`
-    );
+    out.push(`SonarQube (${snap.projectKey}) logged ${snap.totalIssues} issues (${snap.debtMinutes}m debt).`);
   } else {
-    out.push(`SonarQube before/after snapshots were not attached to this shift bundle.`);
+    out.push("SonarQube before/after snapshots unavailable for this shift.");
   }
-  out.push(
-    attempted > 0
-      ? "Ledger successfully loaded and verified across Egghead headquarters."
-      : "Egghead headquarters standing by for incoming shift ledger events."
-  );
   return out;
 }
 
-function buildIncidentDetail(
-  f: MorningReportOutput["summary"]["failures"][number]
-): string {
-  const cleanMsg = sanitizeFailureDetail(f.message, 320);
-  const extras = [
-    f.rule ? `Rule: ${f.rule}` : null,
-    f.file ? `File: ${f.file}` : null,
-    f.attempts ? `Attempts: ${f.attempts}` : null,
-    f.costUsd ? `Cost: $${f.costUsd.toFixed(2)}` : null,
-    f.failedGates?.length
-      ? `Failed gates: ${f.failedGates.map((g) => g.gateId).join(", ")}`
-      : null,
-    f.passedGates?.length ? `Passed gates: ${f.passedGates.join(", ")}` : null,
-    f.rationale ? `Rationale: ${f.rationale}` : null,
-  ].filter(Boolean);
-  return extras.length > 0 ? `${extras.join(" | ")} — ${cleanMsg}` : cleanMsg;
-}
-
-function buildEvidenceBody(
-  row: MorningReportOutput["summary"]["issues"][number]
-): string {
-  const prefixParts = [
-    row.rule ? `rule:${row.rule}` : null,
-    row.file ? `file:${row.file}` : null,
-    row.humanApproved === true
-      ? "approved:human"
-      : row.humanApproved === false
-        ? "approved:auto"
-        : null,
-  ].filter(Boolean);
-  const passed = (row.gateOutcomes ?? [])
-    .filter((g) => g.status === "PASS")
-    .map((g) => g.gateId);
-  const baseReason = row.reason
-    ? sanitizeFailureDetail(row.reason, 300)
-    : row.finalState === "MERGED"
-      ? "Cleared verification gates and merged into main."
-      : "Requires human review.";
-  const metaHeader = prefixParts.length > 0 ? `[${prefixParts.join(" | ")}] ` : "";
-  const gateSuffix = passed.length > 0 ? ` Passed gates: ${passed.join(", ")}.` : "";
-  return `${metaHeader}${baseReason}${gateSuffix}`;
-}
-
-/** Builds a data-driven Morning Newspaper view model from live report, ledger events, and Sonar snapshots. */
+/** Builds a deadpan, ledger-provenanced Morning Newspaper view model from shift events and Sonar snapshots. */
 export function buildMorningNewspaperViewModel(params: {
   report: MorningReportOutput;
   satellites: readonly ReportSatelliteCard[];
@@ -237,19 +658,32 @@ export function buildMorningNewspaperViewModel(params: {
   const { report, satellites, sonarEvidence, events } = params;
   const s = report.summary;
   const projectKey = sonarEvidence?.after?.projectKey ?? sonarEvidence?.before?.projectKey;
+  const shiftEndId = events[events.length - 1]?.id ?? `${s.shiftId}:shift:ended`;
 
-  const subheadParts = [`SHIFT ${s.shiftId.toUpperCase()}`, "LEDGER SPINE"];
+  const subheadParts = [formatSubheadShiftLabel(s.shiftId), "LEDGER SPINE"];
   if (projectKey) subheadParts.push(projectKey.toUpperCase());
   if (s.hasSynthetic) subheadParts.push("SIMULATED");
 
   const b = sonarEvidence?.before;
   const a = sonarEvidence?.after;
   const sonarSingle = a ?? b;
+  const sonarDelta = b && a ? b.debtMinutes - a.debtMinutes : null;
+  const sonarDeltaLabel =
+    sonarDelta === null ? "No before/after snapshot" : `${sonarDelta >= 0 ? `-${sonarDelta}m` : `+${Math.abs(sonarDelta)}m`} (${b!.debtMinutes}m → ${a!.debtMinutes}m)`;
+  const costPerMerge = s.merged > 0 ? `$${(s.costUsd / s.merged).toFixed(2)}/merge` : "N/A (0 merged)";
+
+  const fiveLineSummary: NewspaperFiveLineRow[] = [
+    { label: "Attempted", value: `${s.attempted} claimed on target fork`, eventId: findLastEventId(events, (e) => e.type === "issue_claimed", shiftEndId) },
+    { label: "Merged", value: `${s.merged} evidence-gated · ${s.needsHuman} awaiting human`, eventId: findLastEventId(events, (e) => e.type === "pr_merged", shiftEndId) },
+    { label: "Rejected / Reverted", value: `${s.rejected} rejected · ${s.rolledBack} reverted on main`, eventId: findLastEventId(events, (e) => e.type === "issue_rejected" || e.type === "rollback", shiftEndId) },
+    { label: "Debt (Ledger / Sonar)", value: `${s.debtMinutesBurned}m ledger · ${sonarDeltaLabel}`, eventId: shiftEndId },
+    { label: "Cost & Recovery", value: `$${s.costUsd.toFixed(2)} total · ${costPerMerge} · ${s.crashes} blackout(s), ${s.retriesAfterCrash} retries`, eventId: findLastEventId(events, (e) => e.type === "budget_update", shiftEndId) },
+  ];
 
   const stats: NewspaperStatGroup[] = [
     {
       title: "Headline outcomes",
-      subtitle: `Shift ${s.shiftId}`,
+      subtitle: formatSubheadShiftLabel(s.shiftId),
       rows: [
         ["Attempted", String(s.attempted)],
         ["Merged", String(s.merged)],
@@ -261,7 +695,7 @@ export function buildMorningNewspaperViewModel(params: {
       title: "Debt & economics",
       subtitle: "Ledger spine",
       rows: [
-        ["Net debt burned", `${s.debtMinutesBurned}m`],
+        ["Ledger debt", `${s.debtMinutesBurned}m`],
         ["Cost USD", `$${s.costUsd.toFixed(2)}`],
         ["Crashes", String(s.crashes)],
         ["Step retries", String(s.retriesAfterCrash)],
@@ -294,72 +728,140 @@ export function buildMorningNewspaperViewModel(params: {
     },
   ];
 
+  const debtByKey = new Map(s.issues.map((i) => [i.issueKey, i.debtMinutes]));
   const incidents: NewspaperIncidentItem[] = s.failures.map((f) => {
+    const isReverted = f.kind === "rolled_back";
     const isRetry = f.kind === "step_retried";
     return {
       id: f.eventId,
       issueKey: f.issueKey ?? f.kind.toUpperCase(),
       time: formatShortTime(f.ts),
       stampFile: isRetry ? "stamp-retried.png" : "stamp-rejected.png",
-      stampAlt: isRetry ? "Step retried" : f.kind === "rejected" ? "Rejected" : f.kind.toUpperCase(),
-      clipText: sanitizeFailureDetail(f.message, 220),
-      detailText: buildIncidentDetail(f),
+      stampAlt: isReverted ? "Reverted" : isRetry ? "Retried" : f.kind.toUpperCase(),
+      verdictLabel: isReverted ? "REVERTED" : isRetry ? "RETRIED" : f.kind === "crash" ? "BLACKOUT" : "REJECTED",
+      verdictTone: isReverted ? "reverted" : isRetry ? "human" : "rejected",
+      clipText: sanitizeFailureDetail(f.message, 190),
+      detailText: sanitizeFailureDetail(
+        [
+          f.rule ? `Rule: ${f.rule}` : null,
+          f.file ? `File: ${f.file}` : null,
+          f.failedGates?.length ? `Failed gates: ${f.failedGates.map((g) => g.gateId).join(", ")}` : null,
+          f.message,
+        ]
+          .filter(Boolean)
+          .join(" — "),
+        320
+      ),
+      debtMinutes: f.issueKey ? (debtByKey.get(f.issueKey) ?? 5) : 0,
+      isWanted: f.kind === "rejected" || f.kind === "rolled_back",
     };
   });
 
+  const wantedPosters = [...incidents]
+    .filter((i) => i.isWanted)
+    .sort((aItem, bItem) => bItem.debtMinutes - aItem.debtMinutes)
+    .slice(0, 4);
+
+  const latestIssueEvent = new Map<string, string>();
+  for (const ev of events) {
+    if (ev.issueKey) latestIssueEvent.set(ev.issueKey, ev.id);
+  }
+
   const needsHumanRows = s.issues.filter((i) => i.finalState === "NEEDS_HUMAN");
   const mergedRows = s.issues.filter((i) => i.finalState === "MERGED");
-  const evidenceCards: NewspaperEvidenceCard[] = [...needsHumanRows, ...mergedRows].map(
-    (row) => {
-      const isMerged = row.finalState === "MERGED";
-      return {
-        issueKey: row.issueKey,
-        isMerged,
-        stampFile: isMerged ? "stamp-done.png" : "stamp-approval.png",
-        stampAlt: isMerged ? "Done" : "Approval required",
-        testsLabel: `${row.testsBefore ?? "—"} → ${row.testsAfter ?? "—"}`,
-        debtLabel: `${row.debtMinutes}m`,
-        bodyText: buildEvidenceBody(row),
-        ...(row.prUrl ? { prUrl: row.prUrl } : {}),
-        ...(row.sonarUrl ? { sonarUrl: row.sonarUrl } : {}),
-      };
-    }
-  );
+  const evidenceCards: NewspaperEvidenceCard[] = [...needsHumanRows, ...mergedRows].map((row) => {
+    const isMerged = row.finalState === "MERGED";
+    const meta = [
+      row.rule ? `rule:${row.rule}` : null,
+      row.file ? `file:${row.file}` : null,
+      row.humanApproved === true
+        ? "approved:human"
+        : row.humanApproved === false
+          ? "approved:auto"
+          : null,
+    ].filter(Boolean);
+    const reasonClean = sanitizeFailureDetail(row.reason ?? (isMerged ? "Passed all gates and merged." : "Missing explicit verification clearance."), 210);
+    return {
+      issueKey: row.issueKey,
+      isMerged,
+      stampFile: isMerged ? "stamp-done.png" : "stamp-approval.png",
+      stampAlt: isMerged ? "Merged" : "Needs a human",
+      verdictLabel: isMerged ? "MERGED" : "NEEDS A HUMAN",
+      verdictTone: isMerged ? "merged" : "human",
+      testsLabel: `${row.testsBefore ?? "—"} → ${row.testsAfter ?? "—"}`,
+      debtLabel: `${row.debtMinutes}m`,
+      allegedCrime: isMerged ? "Cleared verification" : `Suspected of: ${sanitizeFailureDetail(row.reason ?? "accessibility / risk hold", 110)}`,
+      bodyText: meta.length > 0 ? `[${meta.join(" | ")}] ${reasonClean}` : reasonClean,
+      eventId: latestIssueEvent.get(row.issueKey) ?? shiftEndId,
+      ...(row.prUrl ? { prUrl: row.prUrl } : {}),
+      ...(row.sonarUrl ? { sonarUrl: row.sonarUrl } : {}),
+    };
+  });
 
-  const latestTags = buildLatestTagByAgent(events, s.shiftId);
+  const latestByAgent = buildLatestEventByAgent(events, s.shiftId);
   const crewCards: NewspaperCrewItem[] = satellites.map((sat) => ({
     id: sat.id,
     name: AGENTS[sat.id].name,
     role: AGENTS[sat.id].role,
     eventCount: sat.count,
     portraitFile: PORTRAIT_BY_AGENT[sat.id],
-    message: sat.text,
-    footerTag: (latestTags[sat.id] ?? s.shiftId).toUpperCase(),
+    columnistQuip: selectColumnistQuip(sat.id, s),
+    factualLine: sat.text,
+    footerTag: latestByAgent[sat.id].tag,
+    eventId: latestByAgent[sat.id].eventId,
   }));
 
-  const pythNote = report.satelliteNotes?.pythagoras ?? satellites.find((sat) => sat.id === "pythagoras")?.text ?? "";
-  const yorkNote = report.satelliteNotes?.york ?? satellites.find((sat) => sat.id === "york")?.text ?? "";
-  const dispatchQuote =
-    pythNote && yorkNote && pythNote !== yorkNote
-      ? `“${pythNote} ${yorkNote}”`
-      : `“${pythNote || yorkNote || "All ledger gates recorded and verified."}”`;
+  const cctvFrames: NewspaperCctvItem[] = events
+    .filter((ev) => ev.type === "crash_detected" || ev.type === "chaos_injected" || ev.type === "step_retried_after_crash")
+    .slice(0, 4)
+    .map((ev, idx) => ({
+      id: ev.id,
+      cameraLabel: `CAM-0${idx + 1} · EGGHEAD CORRIDOR`,
+      time: formatShortTime(ev.ts),
+      caption:
+        ev.type === "step_retried_after_crash"
+          ? `RECOVERY FRAME: ${sanitizeFailureDetail(ev.message, 120)}`
+          : `POWER OUTAGE: ${sanitizeFailureDetail(ev.message, 120)}`,
+    }));
+
+  const { weather, classifieds } = buildWeatherAndClassifieds(events, s, shiftEndId);
+  const { quote, rateWire } = buildQuoteAndRateLimit(events, s, shiftEndId);
+  const obituaries = buildObituaries(events, shiftEndId);
+  const awards = buildNightShiftAwards(events, s);
+  const correctionNotice = buildCorrectionNotice(s, sonarEvidence, shiftEndId);
+  const bouncerFunnel = buildBouncerFunnel(s, shiftEndId);
+  const thermalReceipt = buildThermalReceipt(s, events, shiftEndId);
 
   return {
     shiftId: s.shiftId,
     hasSynthetic: s.hasSynthetic,
+    motto: "All the Fixes That Fit to Merge",
+    priceLabel: `$${s.costUsd.toFixed(2)} (tokens, not pennies)`,
     subhead: subheadParts.join(" • "),
     volLabel: `VOL. 124, NO. ${Math.max(1, s.attempted)}`,
     dateLabel: formatDispatchDate(s.startedAt ?? s.endedAt),
-    dispatchLabel: "EGGHEAD SPECIAL DISPATCH",
-    headline: buildHeadline(s.attempted, s.merged, s.needsHuman),
-    deck: `Night shift burns ${s.debtMinutesBurned}m of technical debt for $${s.costUsd.toFixed(2)} across ${s.attempted} attempted issue${s.attempted === 1 ? "" : "s"}.`,
-    figcaption: `Egghead City Office during Night Shift ${s.shiftId}.`,
-    leadStory: `The night shift operation concluded with ${s.attempted} attempted issue${s.attempted === 1 ? "" : "s"}, of which ${s.merged} merged cleanly into main. ${s.needsHuman} issue(s) remain queued for human review, alongside ${s.rejected} rejected attempt(s) and ${s.rolledBack} rollback(s), with Shaka, Edison, Pythagoras, York, Lilith, and Atlas coordinated on Omega.`,
-    economicsStory: buildEconomicsParagraphs(s.costUsd, s.debtMinutesBurned, s.attempted, sonarEvidence),
-    dispatchQuote,
+    dispatchLabel: `$${s.costUsd.toFixed(2)} (TOKENS, NOT PENNIES)`,
+    headline: buildHeadline(s),
+    deck: `Night shift burned ${s.debtMinutesBurned}m ledger debt across ${s.attempted} attempted issue(s) on ${projectKey ?? "the target fork"} for $${s.costUsd.toFixed(2)}.`,
+    fiveLineSummary,
+    figcaption: `Egghead City Office during ${s.shiftId}. Click REPLAY ANIMATION above for Pythagoras's corridor dispatch.`,
+    leadStory: `The crew claimed ${s.attempted} issue(s) on the target fork. Evidence gates merged ${s.merged}, rejected ${s.rejected}, reverted ${s.rolledBack}, and left ${s.needsHuman} waiting for human review without waking anyone up.`,
+    economicsStory: buildEconomicsStory(s, sonarEvidence),
+    correctionNotice,
+    obituaries,
+    awards,
+    classifieds,
+    weather,
+    quoteOfTheNight: quote,
+    rateLimitWire: rateWire,
+    bouncerFunnel,
+    thermalReceipt,
+    cctvFrames,
+    dispatchQuote: `“${crewCards.find((c) => c.id === "pythagoras")?.columnistQuip ?? "Trusts nothing, including Edison."} — ${crewCards.find((c) => c.id === "york")?.columnistQuip ?? "Counted every token."}”`,
     stats,
     incidentCount: s.failures.length,
     incidents,
+    wantedPosters,
     needsHumanCount: needsHumanRows.length,
     mergedCount: mergedRows.length,
     evidenceCards,
@@ -368,53 +870,69 @@ export function buildMorningNewspaperViewModel(params: {
   };
 }
 
-/** Generates a standalone Morning Newspaper HTML document matching the exact broadsheet template and data. */
+/** Generates a standalone Morning Newspaper HTML document with deadpan newsroom sections and hover event provenance. */
 export function buildMorningNewspaperHtml(
   vm: MorningNewspaperViewModel,
   resolveAsset: (file: string) => string = (f) => `./newspaper/${f}`
 ): string {
-  const navLinks = ["Office", "Issues", "Gates", "Ledger", "Failures", "Evidence", "Crew log"]
-    .map((n) => `<a href="#${n.toLowerCase().replaceAll(" ", "-")}">${escapeHtml(n.toUpperCase())}</a>`)
+  const navLinks = ["Summary", "Corrections", "Bouncer", "Wanted", "Lineup", "Columnists"]
+    .map((n) => `<a href="#${n.toLowerCase()}">${escapeHtml(n.toUpperCase())}</a>`)
     .join("");
 
-  const statsHtml = vm.stats
+  const summaryHtml = vm.fiveLineSummary
     .map(
-      (grp) =>
-        `<div><h3>${escapeHtml(grp.title.toUpperCase())}</h3><small>${escapeHtml(grp.subtitle.toUpperCase())}</small><dl>${grp.rows
-          .map(([k, v]) => `<div><dt>${escapeHtml(k.toUpperCase())}</dt><dd>${escapeHtml(v)}</dd></div>`)
-          .join("")}</dl></div>`
+      (r) =>
+        `<li title="Event: ${escapeHtml(r.eventId)}"><b>${escapeHtml(r.label.toUpperCase())}:</b> ${escapeHtmlWithRedactions(r.value)}</li>`
     )
     .join("");
 
-  const incidentsHtml =
-    vm.incidents.length === 0
-      ? `<div class="empty-note">No rejections, rollbacks, or crashes recorded this shift.</div>`
-      : vm.incidents
-          .map(
-            (inc) =>
-              `<article class="box"><h4>${escapeHtml(inc.issueKey)}</h4><img class="stamp" src="${escapeHtml(resolveAsset(inc.stampFile))}" alt="${escapeHtml(inc.stampAlt)}" /><b>TIMESTAMP: ${escapeHtml(inc.time)}</b><p class="clip">${escapeHtml(inc.clipText)}</p><details><summary>DETAILS ↗</summary><p>${escapeHtml(inc.detailText)}</p></details></article>`
-          )
-          .join("");
+  const briefsHtml = [vm.correctionNotice, ...vm.obituaries, ...vm.awards, vm.weather, vm.classifieds, vm.rateLimitWire, ...(vm.quoteOfTheNight ? [vm.quoteOfTheNight] : [])]
+    .map(
+      (b) =>
+        `<article class="brief-card" title="Event: ${escapeHtml(b.eventId)}"><h4>${escapeHtml(b.title)}</h4>${b.badgeText ? `<span class="stamp-pill is-${b.badgeTone ?? "rejected"}">${escapeHtml(b.badgeText)}</span>` : ""}<p>${escapeHtmlWithRedactions(b.text)}</p></article>`
+    )
+    .join("");
 
-  const cardsHtml =
+  const bouncerHtml = vm.bouncerFunnel
+    .map(
+      (st) =>
+        `<div class="bouncer-step" title="Event: ${escapeHtml(st.eventId)}"><span>${escapeHtml(st.label)}</span><div class="bouncer-track"><div class="bouncer-fill" style="width:${st.percent}%"></div></div><b>${st.count}${st.dropped > 0 ? ` (-${st.dropped})` : ""}</b></div>`
+    )
+    .join("");
+
+  const receiptHtml = `${vm.thermalReceipt.items
+    .map((it) => `<div class="receipt-row" title="Event: ${escapeHtml(it.eventId)}"><span>${escapeHtml(it.label)}</span><span>${escapeHtml(it.amount)}</span></div>`)
+    .join("")}<div class="receipt-total"><div class="receipt-row"><span>MERGES / ATTEMPTS</span><span>${vm.thermalReceipt.merged} / ${vm.thermalReceipt.attempted}</span></div><div class="receipt-row"><span>COST PER MERGE</span><span>${escapeHtml(vm.thermalReceipt.costPerMerge)}</span></div><div class="receipt-row"><span>TOTAL SPENT</span><span>${escapeHtml(vm.thermalReceipt.totalUsd)}</span></div></div><div class="receipt-foot">THANK YOU FOR SHOPPING EGGHEAD</div>`;
+
+  const wantedHtml =
+    vm.wantedPosters.length === 0
+      ? ""
+      : `<div class="bar mid" id="wanted"><h2>WANTED: TOUGHEST REJECTED FIXES</h2><span>BOUNTY IN TECH DEBT</span></div><section class="wanted-grid">${vm.wantedPosters
+          .map(
+            (w) =>
+              `<article class="wanted-card" title="Event: ${escapeHtml(w.id)}"><div class="wanted-banner">WANTED</div><div class="wanted-bounty">BOUNTY: ${w.debtMinutes}m DEBT</div><h4>${escapeHtml(w.issueKey)}</h4><span class="stamp-pill is-${w.verdictTone}">${escapeHtml(w.verdictLabel)}</span><p class="clip">${escapeHtmlWithRedactions(w.clipText)}</p><details><summary>DOSSIER ↗</summary><p>${escapeHtmlWithRedactions(w.detailText)}</p></details></article>`
+          )
+          .join("")}</section>`;
+
+  const lineupHtml =
     vm.evidenceCards.length === 0
       ? `<div class="empty-note">No queued or merged evidence badges in this shift.</div>`
       : vm.evidenceCards
-          .map((card) => {
+          .map((card, i) => {
             const links = [
               card.prUrl ? `<a class="btn-link" href="${escapeHtml(card.prUrl)}" target="_blank" rel="noreferrer">OPEN PR ↗</a>` : "",
               card.sonarUrl ? `<a class="btn-link" href="${escapeHtml(card.sonarUrl)}" target="_blank" rel="noreferrer">SONAR GATE ↗</a>` : "",
             ]
               .filter(Boolean)
               .join("");
-            return `<article><h4>${escapeHtml(card.issueKey)}</h4><img class="stamp" src="${escapeHtml(resolveAsset(card.stampFile))}" alt="${escapeHtml(card.stampAlt)}" /><div class="meta"><b>TESTS:<br />${escapeHtml(card.testsLabel)}</b><b>DEBT BURNED:<br />${escapeHtml(card.debtLabel)}</b></div><p>${escapeHtml(card.bodyText)}</p>${links ? `<div class="row">${links}</div>` : ""}</article>`;
+            return `<article class="lineup-card" title="Event: ${escapeHtml(card.eventId)}"><h4>${card.isMerged ? card.issueKey : `SUSPECT #${i + 1}: ${escapeHtml(card.issueKey)}`}</h4><span class="stamp-pill is-${card.verdictTone}">${escapeHtml(card.verdictLabel)}</span><div class="meta"><b>TESTS: ${escapeHtml(card.testsLabel)}</b><b>DEBT: ${escapeHtml(card.debtLabel)}</b></div><p>${escapeHtmlWithRedactions(card.isMerged ? card.bodyText : card.allegedCrime)}</p>${links ? `<div class="row">${links}</div>` : ""}</article>`;
           })
           .join("");
 
   const crewHtml = vm.crewCards
     .map(
       (c) =>
-        `<article class="box"><div class="who"><img src="${escapeHtml(resolveAsset(c.portraitFile))}" alt="${escapeHtml(c.name)}" /><div><h4>${escapeHtml(c.name.toUpperCase())}</h4><span>${escapeHtml(c.role.toUpperCase())}</span><span>${c.eventCount} EVT</span><p>${escapeHtml(c.message)}</p></div></div><footer><b>OMEGA SIGN-OFF</b><b>${escapeHtml(c.footerTag)}</b></footer></article>`
+        `<article class="box" title="Event: ${escapeHtml(c.eventId)}"><div class="who"><img src="${escapeHtml(resolveAsset(c.portraitFile))}" alt="${escapeHtml(c.name)}" /><div><h4>${escapeHtml(c.name.toUpperCase())}</h4><span>${escapeHtml(c.role.toUpperCase())}</span><span>${c.eventCount} EVT</span><p><em>“${escapeHtmlWithRedactions(c.columnistQuip)}”</em></p><p>${escapeHtmlWithRedactions(c.factualLine)}</p></div></div><footer><b>OMEGA SIGN-OFF</b><b>${escapeHtml(c.footerTag)}</b></footer></article>`
     )
     .join("");
 
@@ -430,28 +948,34 @@ export function buildMorningNewspaperHtml(
 <body>
 <div class="mnp" style="--paper:url(&quot;${paperUrl}&quot;)">
   <div class="sheet">
+    <div class="edition-bar"><span>${escapeHtml(vm.motto)}</span><span>${escapeHtml(vm.priceLabel)}</span></div>
     <header>
       <h1 class="mast" aria-label="Vegapunk, Egghead City Office: Morning Newspaper"><img src="${escapeHtml(resolveAsset("masthead.png"))}" alt="" /><img class="logo" src="${escapeHtml(resolveAsset("emblem.png"))}" alt="" /></h1>
       <p class="sub">${escapeHtml(vm.subhead)}</p>
       <div class="dateline"><b>${escapeHtml(vm.volLabel)}</b><i>•</i><b>${escapeHtml(vm.dateLabel)}</b><i>•</i><b>${escapeHtml(vm.dispatchLabel)}</b></div>
       <nav>${navLinks}</nav>
     </header>
-    <h2 class="headline" id="office">${escapeHtml(vm.headline)}</h2>
+    <h2 class="headline" id="summary">${escapeHtml(vm.headline)}</h2>
     <p class="deck">${escapeHtml(vm.deck)}</p>
+    <section class="summary5"><div class="summary5-hdr">Five-Line Shift Ledger Summary</div><ul class="summary5-list">${summaryHtml}</ul></section>
     <figure><div class="photo"><img src="${escapeHtml(resolveAsset("office.jpg"))}" alt="Egghead City Office floor map" /></div><figcaption>${escapeHtml(vm.figcaption)}</figcaption></figure>
-    <section class="cols" id="issues">
+    <section class="cols">
       <div><h3>SHIFT OUTCOMES</h3><p class="drop">${escapeHtml(vm.leadStory)}</p></div>
       <div><h3>ECONOMICS &amp; QUALITY</h3><img class="seal" src="${escapeHtml(resolveAsset("stamp-seal.png"))}" alt="Night shift verified" />${vm.economicsStory.map((p) => `<p>${escapeHtml(p)}</p>`).join("")}</div>
-      <div><h3>DISPATCHES &amp; ACTIONS</h3><blockquote>${escapeHtml(vm.dispatchQuote)}</blockquote></div>
+      <div><h3>DISPATCHES</h3><blockquote>${escapeHtml(vm.dispatchQuote)}</blockquote></div>
     </section>
-    <section class="stats" id="ledger">${statsHtml}</section>
-    <div class="bar mid" id="failures"><h2>WHAT WENT WRONG (HONEST FAILURE LOG)</h2><span>${vm.incidentCount} INCIDENTS</span></div>
-    <section class="grid">${incidentsHtml}</section>
-    <div class="bar" id="evidence"><h2>NEEDS HUMAN &amp; MERGED EVIDENCE BADGES</h2><span>${vm.needsHumanCount} QUEUED • ${vm.mergedCount} MERGED</span></div>
-    <section class="grid cards" id="gates">${cardsHtml}</section>
-    <div class="bar" id="crew-log"><h2>SATELLITE SIGN-OFF</h2><span>✤ ${vm.activeCrewCount}/6 ACTIVE • CREW LOG ✤</span></div>
+    <div class="bar mid" id="corrections"><h2>CORRECTIONS, OBITUARIES &amp; NEWSROOM WIRE</h2><span>HOVER ANY BOX FOR LEDGER EVENT ID</span></div>
+    <section class="briefs-grid">${briefsHtml}</section>
+    <section class="visual-duo" id="bouncer">
+      <div class="bouncer"><div class="bouncer-head"><img src="${escapeHtml(resolveAsset("portrait_a4d2d3.png"))}" alt="Pythagoras at the door" /><div><h3>THE BOUNCER FUNNEL</h3><small>Pythagoras checks IDs at every verification gate</small></div></div>${bouncerHtml}</div>
+      <aside class="receipt" title="Event: ${escapeHtml(vm.thermalReceipt.eventId)}"><div class="receipt-hdr"><b>EGGHEAD COMPUTE MART</b><div>LEDGER THERMAL RECEIPT</div></div>${receiptHtml}</aside>
+    </section>
+    ${wantedHtml}
+    <div class="bar" id="lineup"><h2>NEEDS HUMAN &amp; MERGED EVIDENCE BADGES</h2><span>${vm.needsHumanCount} QUEUED • ${vm.mergedCount} MERGED</span></div>
+    <section class="lineup-strip">${lineupHtml}</section>
+    <div class="bar" id="columnists"><h2>SATELLITE SIGN-OFF</h2><span>✤ ${vm.activeCrewCount}/6 ACTIVE • COLUMNISTS ✤</span></div>
     <section class="crew">${crewHtml}</section>
-    <footer class="end"><b>MORNING NEWSPAPER</b><span>✤ Satellite Sign-off Edition • Special Egghead Dispatch ✤</span><b>EGGHEAD CITY OFFICE</b></footer>
+    <footer class="end"><b>MORNING NEWSPAPER</b><span>✤ All the Fixes That Fit to Merge ✤</span><b>EGGHEAD CITY OFFICE</b></footer>
     <div class="colophon"><img src="${escapeHtml(resolveAsset("emblem.png"))}" alt="" /><p>Published by Vegapunk</p></div>
   </div>
 </div>

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { generateMorningReport } from "@vegapunk/report";
+import { generateMorningReport, isCompliantSatelliteNote } from "@vegapunk/report";
 import { foldLedger } from "../state/reducer.js";
 import { buildReportSatelliteCards, parseJsonlEvents } from "./cityViewHelpers.js";
 import {
@@ -13,9 +13,11 @@ import {
   ReportScreen,
 } from "./CityScreens.js";
 import {
+  DEADPAN_COLUMNIST_QUIPS,
   buildMorningNewspaperHtml,
   buildMorningNewspaperViewModel,
   loadEmbeddedNewspaperAssets,
+  splitRedactedSegments,
 } from "./morningNewspaperModel.js";
 
 function loadFixtureEvents() {
@@ -317,6 +319,118 @@ describe("city: extracted screen views", () => {
     expect(standaloneHtml).toContain("166 → 164");
     expect(standaloneHtml).toContain("data:image/jpeg;base64,");
     expect(standaloneHtml).toContain("./newspaper/office.jpg");
+    expect(standaloneHtml).toContain("All the Fixes That Fit to Merge");
+    expect(standaloneHtml).toContain("THE BOUNCER FUNNEL");
+    expect(standaloneHtml).toContain("THANK YOU FOR SHOPPING EGGHEAD");
+    expect(standaloneHtml).toContain("Corrections &amp; Clarifications");
+  });
+
+  it("enforces zero-number guard on all columnist quips and renders deadpan newsroom modules", () => {
+    const events = loadFixtureEvents();
+    const report = generateMorningReport(events);
+
+    for (const [agent, pool] of Object.entries(DEADPAN_COLUMNIST_QUIPS)) {
+      for (const variant of [pool.active, pool.calm, pool.standby]) {
+        expect(isCompliantSatelliteNote(variant, report.summary), `${agent}: ${variant}`).toBe(true);
+      }
+    }
+
+    const segments = splitRedactedSegments("Path [LOCAL_PATH] leaked [REDACTED_TOKEN] end");
+    expect(segments.filter((s) => s.kind === "redact")).toHaveLength(2);
+
+    const richNewsEvents = [
+      ...events,
+      {
+        v: 1 as const,
+        id: "news:VP-CONF:issue_rejected:1",
+        seq: 1400,
+        ts: "2026-12-21T04:10:00Z",
+        shiftId: "night-news",
+        agent: "pythagoras" as const,
+        type: "issue_rejected" as const,
+        issueKey: "VP-CONF",
+        state: "REJECTED" as const,
+        message: "fixer_completed: Fixed cleanly at [LOCAL_PATH]; retrying in 0s [fallback nvidia/nemotron -> ollama/qwen3.5:9b: stderr]",
+        data: { gate: { gateId: "scope_ok", status: "FAIL" } },
+      },
+      {
+        v: 1 as const,
+        id: "news:VP-SCOPE:gate_result:1",
+        seq: 1401,
+        ts: "2026-12-21T04:11:00Z",
+        shiftId: "night-news",
+        agent: "pythagoras" as const,
+        type: "gate_result" as const,
+        issueKey: "VP-SCOPE",
+        message: "Gate scope_ok failed",
+        data: { gate: { gateId: "scope_ok", status: "FAIL", reason: "Stray temp_bytes.txt modified" } },
+      },
+      {
+        v: 1 as const,
+        id: "news:VP-REV:rollback:1",
+        seq: 1402,
+        ts: "2026-12-21T04:15:00Z",
+        shiftId: "night-news",
+        agent: "atlas" as const,
+        type: "rollback" as const,
+        issueKey: "VP-REV",
+        state: "ROLLED_BACK" as const,
+        message: "Main CI failed after merge; reverted PR",
+      },
+      {
+        v: 1 as const,
+        id: "news:VP-CRASH:crash_detected:1",
+        seq: 1403,
+        ts: "2026-12-21T04:16:00Z",
+        shiftId: "night-news",
+        agent: "system" as const,
+        type: "crash_detected" as const,
+        issueKey: "VP-CRASH",
+        message: "Daemon heartbeat stale after SIGKILL",
+      },
+    ];
+
+    const newsHtml = renderToStaticMarkup(
+      <ReportScreen
+        events={richNewsEvents}
+        sonarEvidence={{
+          before: {
+            projectKey: "srinjoy356_darkreader",
+            capturedAt: "2026-12-21T00:00:00Z",
+            debtMinutes: 595,
+            bugs: 88,
+            vulnerabilities: 1,
+            codeSmells: 77,
+            securityHotspots: 0,
+            totalIssues: 166,
+          },
+          after: {
+            projectKey: "srinjoy356_darkreader",
+            capturedAt: "2026-12-21T06:00:00Z",
+            debtMinutes: 585,
+            bugs: 87,
+            vulnerabilities: 1,
+            codeSmells: 76,
+            securityHotspots: 0,
+            totalIssues: 164,
+          },
+        }}
+        satelliteNotes={null}
+      />
+    );
+    expect(newsHtml).toContain("five-line-summary");
+    expect(newsHtml).toContain("Corrections &amp; Clarifications");
+    expect(newsHtml).toContain("would like a word");
+    expect(newsHtml).toContain("Obituary: VP-REV");
+    expect(newsHtml).toContain("Award: Most Confident Claim");
+    expect(newsHtml).toContain("Award: Best Catch");
+    expect(newsHtml).toContain("Rate-Limit Wire");
+    expect(newsHtml).toContain("THE BOUNCER FUNNEL");
+    expect(newsHtml).toContain("THANK YOU FOR SHOPPING EGGHEAD");
+    expect(newsHtml).toContain("wanted-posters");
+    expect(newsHtml).toContain("police-lineup");
+    expect(newsHtml).toContain("cctv-frames");
+    expect(newsHtml).toContain("mnp-redact");
   });
 
   it("renders empty-state views cleanly without crashing", () => {
