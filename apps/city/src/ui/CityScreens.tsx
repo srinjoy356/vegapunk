@@ -18,6 +18,7 @@ import {
 import { MorningNewspaper } from "./MorningNewspaper.js";
 import {
   buildMorningNewspaperHtml,
+  buildMorningNewspaperMarkdown,
   buildMorningNewspaperViewModel,
   loadEmbeddedNewspaperAssets,
 } from "./morningNewspaperModel.js";
@@ -674,11 +675,12 @@ export function ReportScreen({
     }
   };
 
-  const handleExportHtml = async () => {
+  const handleExportHtml = async (nightEdition?: boolean) => {
     const embedded = await loadEmbeddedNewspaperAssets();
     const html = buildMorningNewspaperHtml(
       newspaperModel,
-      (file) => embedded[file] ?? `./newspaper/${file}`
+      (file) => embedded[file] ?? (file.startsWith("./") ? file : `./newspaper/${file}`),
+      { reportData: report.reportData, nightEdition }
     );
     downloadTextFile(`morning-newspaper-${s.shiftId}.html`, html, "text/html");
   };
@@ -692,9 +694,13 @@ export function ReportScreen({
           copied={copied}
           onCopyDiscord={() => void handleCopyDiscord()}
           onExportMd={() =>
-            downloadTextFile(`report-${s.shiftId}.md`, report.markdown, "text/markdown")
+            downloadTextFile(
+              `morning-newspaper-${s.shiftId}.md`,
+              buildMorningNewspaperMarkdown(newspaperModel, report),
+              "text/markdown"
+            )
           }
-          onExportHtml={() => void handleExportHtml()}
+          onExportHtml={(nightEdition) => void handleExportHtml(nightEdition)}
           canApprovePr={Boolean(onApprovePr)}
           confirmApproveKey={confirmApproveKey}
           approvingKey={approvingKey}

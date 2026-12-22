@@ -28,6 +28,7 @@ import {
 import {
   DEADPAN_COLUMNIST_QUIPS,
   buildMorningNewspaperHtml,
+  buildMorningNewspaperMarkdown,
   buildMorningNewspaperViewModel,
   loadEmbeddedNewspaperAssets,
   splitRedactedSegments,
@@ -344,6 +345,35 @@ describe("city: extracted screen views", () => {
     expect(standaloneHtml).toContain("THE BOUNCER FUNNEL");
     expect(standaloneHtml).toContain("THANK YOU FOR SHOPPING EGGHEAD");
     expect(standaloneHtml).toContain("Corrections &amp; Clarifications");
+    expect(standaloneHtml).toContain("WHAT WENT WRONG (HONEST FAILURE LOG)");
+    expect(standaloneHtml).toContain("HEADLINE OUTCOMES");
+    expect(standaloneHtml).toContain("DEBT &amp; ECONOMICS");
+
+    const fullHtml = buildMorningNewspaperHtml(
+      vm,
+      (file) => embedded[file] ?? (file.startsWith("./") ? file : `./newspaper/${file}`),
+      { reportData: report.reportData, nightEdition: true }
+    );
+    expect(fullHtml).toContain("is-night-edition");
+    expect(fullHtml).toContain("MORNING VOICE BRIEFING");
+    expect(fullHtml).toContain("SUNDAY FUNNIES: THE NIGHT SHIFT");
+    expect(fullHtml).toContain("MIDNIGHT BROADSHEET INK EDITION");
+    expect(fullHtml).toContain("Published by Vegapunk");
+
+    const fullMarkdown = buildMorningNewspaperMarkdown(vm, report);
+    expect(fullMarkdown).toContain("# EGGHEAD MORNING NEWSPAPER");
+    expect(fullMarkdown).toContain("### Five-Line Shift Ledger Summary");
+    expect(fullMarkdown).toContain("### Scoreboard & Stats");
+    expect(fullMarkdown).toContain("### Corrections, Obituaries & Newsroom Wire");
+    expect(fullMarkdown).toContain("### The Bouncer Funnel");
+    expect(fullMarkdown).toContain("### Egghead Compute Mart — Ledger Thermal Receipt");
+    expect(fullMarkdown).toContain("### Wanted: Toughest Rejected Fixes");
+    expect(fullMarkdown).toContain("### Satellite Columnists");
+    expect(fullMarkdown).toContain("### Morning Voice Briefing");
+    expect(fullMarkdown).toContain("### Sunday Funnies: The Night Shift (6-Panel Comic Script)");
+    expect(fullMarkdown).toContain("## Headline Numbers");
+    expect(fullMarkdown).toContain("## WHAT WENT WRONG");
+    expect(fullMarkdown).toContain("## Evidence Badges (Merged Fixes)");
   });
 
   it("enforces zero-number guard on all columnist quips and renders deadpan newsroom modules", () => {
@@ -875,5 +905,17 @@ describe("city: extracted screen views", () => {
     expect(cctvMarkup).toContain("cctv-actor");
     expect(cctvMarkup).toContain("./assets/office/office_full_map.png");
     expect(cctvMarkup).not.toContain("./newspaper/office.jpg");
+
+    const cctvReport = generateMorningReport(events);
+    const cctvStandaloneHtml = buildMorningNewspaperHtml(
+      vm,
+      (file) => (file.startsWith("./") ? file : `./newspaper/${file}`),
+      { reportData: cctvReport.reportData }
+    );
+    expect(cctvStandaloneHtml).toContain("SECURITY CAMERA LOG (BLACKOUT MOMENTS)");
+    expect(cctvStandaloneHtml).toContain("cctv-stage");
+    const cctvMd = buildMorningNewspaperMarkdown(vm, cctvReport);
+    expect(cctvMd).toContain("### Security Camera Log (Blackout Moments)");
+    expect(cctvMd).toContain("VP-CCTV-1");
   });
 });

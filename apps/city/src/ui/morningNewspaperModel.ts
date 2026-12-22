@@ -1,14 +1,19 @@
 import type { LedgerEvent as ContractLedgerEvent } from "@vegapunk/contract";
 import {
+  buildComicSpec,
+  buildVoiceScript,
   isCompliantSatelliteNote,
+  renderComicSvg,
   sanitizeFailureDetail,
   type MorningReportOutput,
   type MorningReportSummary,
+  type ReportData,
   type SonarBeforeAfterEvidence,
 } from "@vegapunk/report";
 import type { AgentId, BuildingId } from "./city-types.js";
 import { formatShortTime, toUiEvent, type ReportSatelliteCard } from "./cityViewHelpers.js";
 import { AGENTS } from "./city-theme.js";
+import { readPanelCopy } from "./ComicStrip.js";
 import { defaultHooks, STEP_BUILDING } from "./ledger.js";
 import { MORNING_NEWSPAPER_CSS } from "./morningNewspaperStyles.js";
 import {
@@ -17,6 +22,8 @@ import {
   deriveCitySnapshot,
   ROOM_LABELS,
 } from "./officeEngine.js";
+import { renderVintageComicSvg, type VintagePanelCopy } from "./renderVintageComic.js";
+import { VOICE_CSS } from "./VoiceBriefingPlayer.js";
 import { OFFICE_MAP, ROOM_REGIONS, SPRITES } from "../officeAssets.js";
 
 export const NEWSPAPER_ASSET_FILES = [
@@ -1039,12 +1046,119 @@ export function buildMorningNewspaperViewModel(params: {
   };
 }
 
-/** Generates a standalone Morning Newspaper HTML document with deadpan newsroom sections and hover event provenance. */
+function buildStandaloneStatsHtml(vm: MorningNewspaperViewModel): string {
+  return vm.stats
+    .map(
+      (g) =>
+        `<div><h3>${escapeHtml(g.title.toUpperCase())}</h3><small>${escapeHtml(g.subtitle.toUpperCase())}</small><dl>${g.rows
+          .map(([k, v]) => `<div><dt>${escapeHtml(k.toUpperCase())}</dt><dd>${escapeHtml(v)}</dd></div>`)
+          .join("")}</dl></div>`
+    )
+    .join("");
+}
+
+function buildStandaloneCctvHtml(
+  vm: MorningNewspaperViewModel,
+  resolveAsset: (file: string) => string
+): string {
+  if (vm.cctvFrames.length === 0) return "";
+  const cards = vm.cctvFrames
+    .map((frame) => {
+      const actorsHtml = frame.actors
+        .map((actor) => {
+          const tag = actor.isTarget || actor.badge
+            ? `<span class="cctv-actor-tag">${escapeHtml(actor.badge ?? actor.name.toUpperCase())}</span>`
+            : "";
+          return `<div class="cctv-actor ${actor.isTarget ? "is-target" : ""}" style="left:${actor.xPct}%;top:${actor.yPct}%" title="${escapeHtml(actor.name)} (${escapeHtml(actor.status)})"><img src="${escapeHtml(resolveAsset(actor.spriteSrc))}" alt="${escapeHtml(actor.name)}" />${tag}</div>`;
+        })
+        .join("");
+      const hudIssue = frame.issueKey ? ` · ${frame.issueKey.slice(0, 12)}` : "";
+      return `<article class="cctv-card" title="Event #${frame.seq}: ${escapeHtml(frame.id)}"><div class="cctv-frame"><div class="cctv-stage" style="left:${frame.panLeftPct}%;top:${frame.panTopPct}%;width:${frame.zoomPct}%;height:${frame.zoomPct}%"><img class="cctv-map" src="${escapeHtml(resolveAsset(frame.mapSrc))}" alt="${escapeHtml(frame.cameraLabel)} floor projection" />${frame.isBlackout ? '<div class="cctv-blackout-tint"></div>' : ""}${actorsHtml}</div><span class="cctv-rec">● ${escapeHtml(frame.cameraLabel)} · ${escapeHtml(frame.time)}</span><span class="cctv-hud">SEQ #${frame.seq} · ${escapeHtml(frame.stepLabel.toUpperCase())}${escapeHtml(hudIssue)}</span><div class="cctv-scan"></div></div><p>${escapeHtmlWithRedactions(frame.caption)}</p></article>`;
+    })
+    .join("");
+  return `<div class="bar mid"><h2>SECURITY CAMERA LOG (BLACKOUT MOMENTS)</h2><span>${vm.cctvFrames.length} FRAME(S)</span></div><section class="cctv-grid">${cards}</section>`;
+}
+
+function buildStandaloneFailuresHtml(
+  vm: MorningNewspaperViewModel,
+  resolveAsset: (file: string) => string
+): string {
+  const body =
+    vm.incidents.length === 0
+      ? `<div class="empty-note">No rejections, rollbacks, or crashes recorded this shift.</div>`
+      : vm.incidents
+          .map(
+            (inc) =>
+              `<article class="box" title="Event: ${escapeHtml(inc.id)}"><h4>${escapeHtml(inc.issueKey)}</h4><img class="stamp" src="${escapeHtml(resolveAsset(inc.stampFile))}" alt="${escapeHtml(inc.stampAlt)}" /><span class="stamp-pill is-${inc.verdictTone}">${escapeHtml(inc.verdictLabel)}</span><b>TIMESTAMP: ${escapeHtml(inc.time)}</b><p class="clip">${escapeHtmlWithRedactions(inc.clipText)}</p><details><summary>DETAILS ↗</summary><p>${escapeHtmlWithRedactions(inc.detailText)}</p></details></article>`
+          )
+          .join("");
+  return `<div class="bar mid" id="failures"><h2>WHAT WENT WRONG (HONEST FAILURE LOG)</h2><span>${vm.incidentCount} INCIDENTS</span></div><section class="grid">${body}</section>`;
+}
+
+function buildStandaloneVoiceHtml(
+  reportData: ReportData | undefined,
+  resolveAsset: (file: string) => string
+): string {
+  if (!reportData) return "";
+  const script = buildVoiceScript(reportData);
+  const sim = script.hasSynthetic ? "SIMULATED • " : "";
+  const meta = script.hasSynthetic ? "SIMULATED CREW DISPATCH SCRIPT" : "SIX-SATELLITE LEDGER SPOKEN EDITION";
+  const rows = script.lines
+    .map((line) => {
+      const parenIdx = line.speakerLabel.indexOf("(");
+      const shortName = parenIdx > 0 ? line.speakerLabel.slice(0, parenIdx).trim() : line.speakerLabel;
+      const roleText = parenIdx > 0 ? line.speakerLabel.slice(parenIdx + 1).replace(")", "").trim() : "CREW";
+      const portraitFile = PORTRAIT_BY_AGENT[line.satellite as AgentId] ?? "emblem.png";
+      const evIds = line.sourceEventIds.length > 0 ? line.sourceEventIds.join(" · ") : "shift";
+      return `<li class="mnp-voice-row" title="Events: ${escapeHtml(evIds)}"><div class="mnp-voice-head"><img class="mnp-voice-face" src="${escapeHtml(resolveAsset(portraitFile))}" alt="${escapeHtml(shortName)}" /><div class="mnp-voice-titlewrap"><h4>${escapeHtml(shortName.toUpperCase())}</h4><div class="mnp-voice-role">${escapeHtml(roleText.toUpperCase())}</div></div></div><div class="mnp-voice-meta-row"><div><b>VOICE:</b>${line.pitch.toFixed(2)}p · ${line.rate.toFixed(2)}x</div><div><b>DURATION:</b>~${line.durationSecondsEst}s</div></div><p class="mnp-voice-text">${escapeHtml(line.text)}</p><div class="mnp-voice-ev"><b>EVENTS:</b> ${escapeHtml(evIds)}</div></li>`;
+    })
+    .join("");
+  return `<section class="mnp-voice-wrap" id="briefing"><div class="bar"><h2>MORNING VOICE BRIEFING</h2><span>${sim}~${script.estimatedTotalSeconds}S SPOKEN • ${escapeHtml(script.shiftId.toUpperCase())}</span></div><div class="mnp-voice-controls"><span class="mnp-voice-meta">${meta}</span></div><ol class="mnp-voice-list">${rows}</ol></section>`;
+}
+
+function buildStandaloneComicHtml(reportData: ReportData | undefined, nightEdition: boolean): string {
+  if (!reportData) return "";
+  const spec = buildComicSpec(reportData);
+  const panels = spec.panels.map(readPanelCopy);
+  const usePlain = panels.some((p) => !p);
+  const copy = {
+    panels: panels as VintagePanelCopy[],
+    shiftId: spec.shiftId,
+    editionDate: spec.editionDate,
+    hasSynthetic: spec.hasSynthetic,
+    provenance: `LEDGER PROVENANCE: ${spec.allSourceEventIds.join(" · ")}`,
+  };
+  const desktopSvg = usePlain
+    ? renderComicSvg(spec, { layout: "3x2" })
+    : renderVintageComicSvg(copy, "3x2", nightEdition);
+  const mobileSvg = usePlain
+    ? renderComicSvg(spec, { layout: "1x6" })
+    : renderVintageComicSvg(copy, "1x6", nightEdition);
+  const toSrc = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  const alt = spec.panels.map((p) => `${p.altTitle}: ${p.altDescription}`).join(" | ");
+  const sim = spec.hasSynthetic ? "SIMULATED • " : "";
+  const editionMeta = nightEdition ? "MIDNIGHT BROADSHEET INK EDITION" : "VINTAGE BROADSHEET INK EDITION";
+  const provenance = spec.allSourceEventIds.length > 0 ? spec.allSourceEventIds.join(" · ") : "NONE RECORDED";
+  return `<section class="mnp-comic-wrap" id="comic"><div class="bar"><h2>SUNDAY FUNNIES: THE NIGHT SHIFT</h2><span>${sim}6 PANELS • ${escapeHtml(spec.shiftId.toUpperCase())}</span></div><div class="mnp-comic-toolbar"><span class="mnp-comic-meta">${editionMeta} (${escapeHtml(spec.editionDate)})</span></div><div class="mnp-comic-frame"><img src="${toSrc(desktopSvg)}" alt="${escapeHtml(alt)}" class="mnp-comic-img mnp-comic-desktop" /><img src="${toSrc(mobileSvg)}" alt="${escapeHtml(alt)}" class="mnp-comic-img mnp-comic-mobile" /></div><div class="mnp-comic-sources"><b>SOURCE EVENT IDS:</b> ${escapeHtml(provenance)}</div></section>`;
+}
+
+/** Generates a standalone Morning Newspaper HTML document matching the entire WebUI broadsheet. */
 export function buildMorningNewspaperHtml(
   vm: MorningNewspaperViewModel,
-  resolveAsset: (file: string) => string = (f) => `./newspaper/${f}`
+  resolveAsset: (file: string) => string = (f) => (f.startsWith("./") ? f : `./newspaper/${f}`),
+  options: { reportData?: ReportData; nightEdition?: boolean } = {}
 ): string {
-  const navLinks = ["Summary", "Corrections", "Bouncer", "Wanted", "Lineup", "Columnists"]
+  const nightEdition = Boolean(options.nightEdition);
+  const navLinks = [
+    "Summary",
+    ...(options.reportData ? ["Briefing", "Comic"] : []),
+    "Corrections",
+    "Bouncer",
+    ...(vm.wantedPosters.length > 0 ? ["Wanted"] : []),
+    "Lineup",
+    "Failures",
+    "Columnists",
+  ]
     .map((n) => `<a href="#${n.toLowerCase()}">${escapeHtml(n.toUpperCase())}</a>`)
     .join("");
 
@@ -1076,7 +1190,7 @@ export function buildMorningNewspaperHtml(
   const wantedHtml =
     vm.wantedPosters.length === 0
       ? ""
-      : `<div class="bar mid" id="wanted"><h2>WANTED: TOUGHEST REJECTED FIXES</h2><span>BOUNTY IN TECH DEBT</span></div><section class="wanted-grid">${vm.wantedPosters
+      : `<div class="bar mid" id="wanted"><h2>WANTED: TOUGHEST REJECTED FIXES</h2><span>BOUNTY IN TECH DEBT MINUTES</span></div><section class="wanted-grid">${vm.wantedPosters
           .map(
             (w) =>
               `<article class="wanted-card" title="Event: ${escapeHtml(w.id)}"><div class="wanted-banner">WANTED</div><div class="wanted-bounty">BOUNTY: ${w.debtMinutes}m DEBT</div><h4>${escapeHtml(w.issueKey)}</h4><span class="stamp-pill is-${w.verdictTone}">${escapeHtml(w.verdictLabel)}</span><p class="clip">${escapeHtmlWithRedactions(w.clipText)}</p><details><summary>DOSSIER ↗</summary><p>${escapeHtmlWithRedactions(w.detailText)}</p></details></article>`
@@ -1094,7 +1208,7 @@ export function buildMorningNewspaperHtml(
             ]
               .filter(Boolean)
               .join("");
-            return `<article class="lineup-card" title="Event: ${escapeHtml(card.eventId)}"><h4>${card.isMerged ? card.issueKey : `SUSPECT #${i + 1}: ${escapeHtml(card.issueKey)}`}</h4><span class="stamp-pill is-${card.verdictTone}">${escapeHtml(card.verdictLabel)}</span><div class="meta"><b>TESTS: ${escapeHtml(card.testsLabel)}</b><b>DEBT: ${escapeHtml(card.debtLabel)}</b></div><p>${escapeHtmlWithRedactions(card.isMerged ? card.bodyText : card.allegedCrime)}</p>${links ? `<div class="row">${links}</div>` : ""}</article>`;
+            return `<article class="lineup-card" title="Event: ${escapeHtml(card.eventId)}"><h4>${card.isMerged ? escapeHtml(card.issueKey) : `SUSPECT #${i + 1}: ${escapeHtml(card.issueKey)}`}</h4><img class="stamp" src="${escapeHtml(resolveAsset(card.stampFile))}" alt="${escapeHtml(card.stampAlt)}" /><span class="stamp-pill is-${card.verdictTone}">${escapeHtml(card.verdictLabel)}</span><div class="meta"><b>TESTS:<br />${escapeHtml(card.testsLabel)}</b><b>DEBT BURNED:<br />${escapeHtml(card.debtLabel)}</b></div><p>${escapeHtmlWithRedactions(card.isMerged ? card.bodyText : card.allegedCrime)}</p>${links ? `<div class="row">${links}</div>` : ""}</article>`;
           })
           .join("");
 
@@ -1112,10 +1226,10 @@ export function buildMorningNewspaperHtml(
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Morning Newspaper — ${escapeHtml(vm.shiftId)}</title>
-<style>body{margin:0;background:#d9cfb8}${MORNING_NEWSPAPER_CSS}</style>
+<style>body{margin:0;background:${nightEdition ? "#111827" : "#d9cfb8"}}${MORNING_NEWSPAPER_CSS}${VOICE_CSS}</style>
 </head>
 <body>
-<div class="mnp" style="--paper:url(&quot;${paperUrl}&quot;)">
+<div class="mnp${nightEdition ? " is-night-edition" : ""}" style="--paper:url(&quot;${paperUrl}&quot;)">
   <div class="sheet">
     <div class="edition-bar"><span>${escapeHtml(vm.motto)}</span><span>${escapeHtml(vm.priceLabel)}</span></div>
     <header>
@@ -1127,29 +1241,148 @@ export function buildMorningNewspaperHtml(
     <h2 class="headline" id="summary">${escapeHtml(vm.headline)}</h2>
     <p class="deck">${escapeHtml(vm.deck)}</p>
     <section class="summary5"><div class="summary5-hdr">Five-Line Shift Ledger Summary</div><ul class="summary5-list">${summaryHtml}</ul></section>
-    <figure><div class="photo"><img src="${escapeHtml(resolveAsset("office.jpg"))}" alt="Egghead City Office floor map" /></div><figcaption>${escapeHtml(vm.figcaption)}</figcaption></figure>
-    <section class="cols">
+    <figure id="office"><div class="photo"><img src="${escapeHtml(resolveAsset("office.jpg"))}" alt="Egghead City Office floor map" /></div><figcaption>${escapeHtml(vm.figcaption)}</figcaption></figure>
+    <section class="cols" id="issues">
       <div><h3>SHIFT OUTCOMES</h3><p class="drop">${escapeHtml(vm.leadStory)}</p></div>
       <div><h3>ECONOMICS &amp; QUALITY</h3><img class="seal" src="${escapeHtml(resolveAsset("stamp-seal.png"))}" alt="Night shift verified" />${vm.economicsStory.map((p) => `<p>${escapeHtml(p)}</p>`).join("")}</div>
       <div><h3>DISPATCHES</h3><blockquote>${escapeHtml(vm.dispatchQuote)}</blockquote></div>
     </section>
-    <div class="bar mid" id="corrections"><h2>CORRECTIONS, OBITUARIES &amp; NEWSROOM WIRE</h2><span>HOVER ANY BOX FOR LEDGER EVENT ID</span></div>
+    <section class="stats" id="ledger">${buildStandaloneStatsHtml(vm)}</section>
+    <div class="bar mid" id="corrections"><h2>CORRECTIONS, OBITUARIES &amp; NEWSROOM WIRE</h2><span>HOVER ANY CARD FOR EVENT ID</span></div>
     <section class="briefs-grid">${briefsHtml}</section>
     <section class="visual-duo" id="bouncer">
       <div class="bouncer"><div class="bouncer-head"><img src="${escapeHtml(resolveAsset("portrait_a4d2d3.png"))}" alt="Pythagoras at the door" /><div><h3>THE BOUNCER FUNNEL</h3><small>Pythagoras checks IDs at every verification gate</small></div></div>${bouncerHtml}</div>
       <aside class="receipt" title="Event: ${escapeHtml(vm.thermalReceipt.eventId)}"><div class="receipt-hdr"><b>EGGHEAD COMPUTE MART</b><div>LEDGER THERMAL RECEIPT</div></div>${receiptHtml}</aside>
     </section>
+    ${buildStandaloneCctvHtml(vm, resolveAsset)}
     ${wantedHtml}
-    <div class="bar" id="lineup"><h2>NEEDS HUMAN &amp; MERGED EVIDENCE BADGES</h2><span>${vm.needsHumanCount} QUEUED • ${vm.mergedCount} MERGED</span></div>
-    <section class="lineup-strip">${lineupHtml}</section>
-    <div class="bar" id="columnists"><h2>SATELLITE SIGN-OFF</h2><span>✤ ${vm.activeCrewCount}/6 ACTIVE • COLUMNISTS ✤</span></div>
+    ${buildStandaloneFailuresHtml(vm, resolveAsset)}
+    <div class="bar" id="lineup"><h2>NEEDS HUMAN &amp; MERGED EVIDENCE BADGES (POLICE LINEUP)</h2><span>${vm.needsHumanCount} QUEUED • ${vm.mergedCount} MERGED</span></div>
+    <section class="lineup-strip" id="gates">${lineupHtml}</section>
+    <div class="bar" id="columnists"><h2>SATELLITE SIGN-OFF (NEWSROOM COLUMNISTS)</h2><span>✤ ${vm.activeCrewCount}/6 ACTIVE • CREW LOG ✤</span></div>
     <section class="crew">${crewHtml}</section>
-    <footer class="end"><b>MORNING NEWSPAPER</b><span>✤ All the Fixes That Fit to Merge ✤</span><b>EGGHEAD CITY OFFICE</b></footer>
+    ${buildStandaloneVoiceHtml(options.reportData, resolveAsset)}
+    ${buildStandaloneComicHtml(options.reportData, nightEdition)}
+    <footer class="end"><b>MORNING NEWSPAPER</b><span>✤ ${escapeHtml(vm.motto)} • ${escapeHtml(vm.priceLabel)} ✤</span><b>EGGHEAD CITY OFFICE</b></footer>
     <div class="colophon"><img src="${escapeHtml(resolveAsset("emblem.png"))}" alt="" /><p>Published by Vegapunk</p></div>
   </div>
 </div>
 </body>
 </html>`;
+}
+
+/** Exports the entire WebUI Morning Newspaper broadsheet as comprehensive Markdown. */
+export function buildMorningNewspaperMarkdown(
+  vm: MorningNewspaperViewModel,
+  report: MorningReportOutput
+): string {
+  const voiceScript = report.reportData ? buildVoiceScript(report.reportData) : null;
+  const comicSpec = report.reportData ? buildComicSpec(report.reportData) : null;
+  const briefs = [
+    vm.correctionNotice,
+    ...vm.obituaries,
+    ...vm.awards,
+    vm.weather,
+    vm.classifieds,
+    vm.rateLimitWire,
+    ...(vm.quoteOfTheNight ? [vm.quoteOfTheNight] : []),
+  ];
+
+  const lines: string[] = [
+    `# EGGHEAD MORNING NEWSPAPER — ${vm.volLabel} (${vm.dateLabel})`,
+    "",
+    ...(vm.hasSynthetic ? ["> **[SIMULATED]** Generated from synthetic ledger events.", ""] : []),
+    `**${vm.subhead}**  `,
+    `_${vm.motto} • ${vm.priceLabel} • ${vm.dispatchLabel}_`,
+    "",
+    `## ${vm.headline}`,
+    `_${vm.deck}_`,
+    "",
+    "### Five-Line Shift Ledger Summary",
+    ...vm.fiveLineSummary.map((r) => `- **${r.label.toUpperCase()}:** ${r.value}`),
+    "",
+    "### Shift Outcomes & Economics",
+    vm.leadStory,
+    "",
+    ...vm.economicsStory,
+    "",
+    `> ${vm.dispatchQuote}`,
+    "",
+    "### Scoreboard & Stats",
+    ...vm.stats.flatMap((g) => [
+      `#### ${g.title} (${g.subtitle})`,
+      ...g.rows.map(([k, v]) => `- **${k}:** ${v}`),
+      "",
+    ]),
+    "### Corrections, Obituaries & Newsroom Wire",
+    ...briefs.map(
+      (b) => `- **${b.title}**${b.badgeText ? ` [${b.badgeText}]` : ""}: ${b.text}`
+    ),
+    "",
+    "### The Bouncer Funnel",
+    ...vm.bouncerFunnel.map(
+      (s) => `- **${s.label}:** ${s.count}${s.dropped > 0 ? ` (-${s.dropped})` : ""} (${s.percent}%)`
+    ),
+    "",
+    "### Egghead Compute Mart — Ledger Thermal Receipt",
+    ...vm.thermalReceipt.items.map((it) => `- **${it.label}:** ${it.amount}`),
+    `- **Merges / Attempts:** ${vm.thermalReceipt.merged} / ${vm.thermalReceipt.attempted}`,
+    `- **Cost Per Merge:** ${vm.thermalReceipt.costPerMerge}`,
+    `- **Total Spent:** ${vm.thermalReceipt.totalUsd}`,
+    "",
+    ...(vm.cctvFrames.length > 0
+      ? [
+          "### Security Camera Log (Blackout Moments)",
+          ...vm.cctvFrames.map(
+            (f) =>
+              `- **${f.cameraLabel} · ${f.time}** (SEQ #${f.seq}, ${f.stepLabel}${f.issueKey ? `, ${f.issueKey}` : ""}): ${f.caption}`
+          ),
+          "",
+        ]
+      : []),
+    ...(vm.wantedPosters.length > 0
+      ? [
+          "### Wanted: Toughest Rejected Fixes",
+          ...vm.wantedPosters.map(
+            (w) => `- **${w.issueKey}** [${w.verdictLabel} | ${w.debtMinutes}m DEBT]: ${w.detailText}`
+          ),
+          "",
+        ]
+      : []),
+    "### Satellite Columnists",
+    ...vm.crewCards.map(
+      (c) =>
+        `- **${c.name} (${c.role} · ${c.eventCount} EVT):** _"${c.columnistQuip}"_ — ${c.factualLine} (${c.footerTag})`
+    ),
+    "",
+    ...(voiceScript
+      ? [
+          `### Morning Voice Briefing (~${voiceScript.estimatedTotalSeconds}s)`,
+          ...voiceScript.lines.map(
+            (l) =>
+              `- **${l.speakerLabel}** (${l.pitch.toFixed(2)}p · ${l.rate.toFixed(2)}x · ~${l.durationSecondsEst}s): ${l.text} _(events: ${l.sourceEventIds.join(", ") || "shift"})_`
+          ),
+          "",
+        ]
+      : []),
+    ...(comicSpec
+      ? [
+          "### Sunday Funnies: The Night Shift (6-Panel Comic Script)",
+          ...comicSpec.panels.map((p, idx) => {
+            const parsed = readPanelCopy(p);
+            const dialogue = parsed?.bubbles.join(" / ") ?? p.altDescription;
+            const caption = parsed?.caption ?? p.altDescription;
+            return `- **Panel ${idx + 1} — ${p.altTitle}:** Dialogue: _"${dialogue}"_ | Caption: ${caption}`;
+          }),
+          `- **Source Event IDs:** ${comicSpec.allSourceEventIds.join(", ") || "NONE RECORDED"}`,
+          "",
+        ]
+      : []),
+    "---",
+    "",
+    report.markdown,
+  ];
+  return lines.join("\n");
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -1161,13 +1394,17 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** Fetches static newspaper assets as embedded base64 data URIs so exported HTML works offline. */
+/** Fetches static newspaper and CCTV assets as embedded base64 data URIs so exported HTML works offline. */
 export async function loadEmbeddedNewspaperAssets(
   fetchImpl: typeof globalThis.fetch = globalThis.fetch
 ): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
-  await Promise.all(
-    NEWSPAPER_ASSET_FILES.map(async (file) => {
+  const extraPaths = [
+    OFFICE_MAP,
+    ...Object.values(SPRITES).map((s) => s.frontLarge),
+  ];
+  await Promise.all([
+    ...NEWSPAPER_ASSET_FILES.map(async (file) => {
       try {
         const res = await fetchImpl(`./newspaper/${file}`);
         if (!res.ok) return;
@@ -1177,7 +1414,17 @@ export async function loadEmbeddedNewspaperAssets(
       } catch {
         // Keep relative path fallback when asset fetch fails
       }
-    })
-  );
+    }),
+    ...extraPaths.map(async (pathKey) => {
+      try {
+        const res = await fetchImpl(pathKey);
+        if (!res.ok) return;
+        const buf = await res.arrayBuffer();
+        out[pathKey] = `data:image/png;base64,${bytesToBase64(new Uint8Array(buf))}`;
+      } catch {
+        // Keep path fallback when asset fetch fails
+      }
+    }),
+  ]);
   return out;
 }

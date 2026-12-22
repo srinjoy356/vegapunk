@@ -93,7 +93,7 @@ const PORTRAITS: Record<string, string> = {
 const S = ".mnp section.mnp-voice-wrap";
 const LINEUP_FRAME_URL =
   `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' fill='none' stroke='%234a3520'%3E%3Cpath stroke-width='1.8' d='M10 1H38Q38 10 47 10V38Q38 38 38 47H10Q10 38 1 38V10Q10 10 10 1Z'/%3E%3Cpath d='M14 5H34Q34 14 43 14V34Q34 34 34 43H14Q14 34 5 34V14Q14 14 14 5Z'/%3E%3Ccircle cx='5' cy='5' r='2.5'/%3E%3Ccircle cx='43' cy='5' r='2.5'/%3E%3Ccircle cx='5' cy='43' r='2.5'/%3E%3Ccircle cx='43' cy='43' r='2.5'/%3E%3C/svg%3E")`;
-const VOICE_CSS = `
+export const VOICE_CSS = `
 ${S}{padding:8px 0 0;background:transparent;border:0;box-shadow:none}
 ${S} .bar{margin:0 0 10px}
 ${S} .mnp-voice-list{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:10px;border:3px double #4a3520;background:repeating-linear-gradient(to bottom,transparent 0 21px,#4a352026 21px 22px),#efe3c8;list-style:none}

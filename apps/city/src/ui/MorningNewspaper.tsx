@@ -13,7 +13,7 @@ export interface MorningNewspaperProps {
   initialNightEdition?: boolean;
   onCopyDiscord?: () => void;
   onExportMd?: () => void;
-  onExportHtml?: () => void;
+  onExportHtml?: (nightEdition?: boolean) => void;
   onOpenPr?: (issueKey: string, prUrl?: string) => void;
   onSonarGate?: (issueKey: string, sonarUrl?: string) => void;
   canApprovePr?: boolean;
@@ -181,7 +181,12 @@ export function MorningNewspaper({
               <button type="button" className="dark" onClick={onExportMd} data-act="md">
                 EXPORT .MD
               </button>
-              <button type="button" className="dark" onClick={onExportHtml} data-act="html">
+              <button
+                type="button"
+                className="dark"
+                onClick={() => onExportHtml?.(nightEdition)}
+                data-act="html"
+              >
                 EXPORT .HTML
               </button>
             </div>
