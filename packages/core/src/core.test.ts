@@ -754,6 +754,123 @@ process.stdout.write(JSON.stringify({
       "openai_compatible:nvapi-fail-3",
       "ollama:",
     ]);
+
+    // When active key is key-4 and it hits a rate limit, wrap around to key-1, key-2, key-3 before Ollama.
+    const wrapDir = makeTempDir("vp-edison-chain-wrap-");
+    const wrapEvents: string[] = [];
+    const wrapJs = join(wrapDir, "mock-wrap.mjs");
+    writeFileSync(
+      wrapJs,
+      `
+import { appendFileSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+const p = process.env.TIRION_BUILD_PROVIDER_PROFILE || "openai_compatible";
+const k = process.env.NVIDIA_API_KEY || "";
+const phaseFile = ${JSON.stringify(join(wrapDir, "phase.txt"))};
+const phase = existsSync(phaseFile) ? readFileSync(phaseFile, "utf8").trim() : "1";
+appendFileSync(${JSON.stringify(join(wrapDir, "trace-wrap.jsonl"))}, phase + ":" + p + ":" + k + "\\n");
+if (phase === "1" && p !== "ollama" && k !== "nvapi-4") {
+  process.stderr.write("429 cooldown " + k);
+  process.exit(1);
+}
+if (phase === "2" && p !== "ollama" && k !== "nvapi-2") {
+  process.stderr.write("429 rate limit " + k);
+  process.exit(1);
+}
+if (phase === "3" && p !== "ollama") {
+  process.stderr.write("429 all exhausted " + k);
+  process.exit(1);
+}
+process.stdout.write(JSON.stringify({
+  schema_version: 1,
+  session_id: "sess_wrap",
+  outcome: { status: "completed" },
+  final_text: "ok via " + (p === "ollama" ? "ollama" : k),
+  usage: { turn: { input_tokens: 40, output_tokens: 8, estimated_usd_micros: 0 } }
+}));
+`,
+      "utf8"
+    );
+
+    const wrapAdapter = new TirionFixerAdapter({
+      stateDir: wrapDir,
+      command: process.execPath,
+      baseArgs: [wrapJs],
+      providerProfile: "openai_compatible",
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+      label: "nvidia-key-1",
+      modelEnv: { NVIDIA_API_KEY: "nvapi-1" },
+      fallbackChain: [
+        { providerProfile: "openai_compatible", model: "nvidia/nemotron-3.5-lightning-30b-a3b", label: "nvidia-key-2", modelEnv: { NVIDIA_API_KEY: "nvapi-2" } },
+        { providerProfile: "openai_compatible", model: "nvidia/nemotron-3.5-lightning-30b-a3b", label: "nvidia-key-3", modelEnv: { NVIDIA_API_KEY: "nvapi-3" } },
+        { providerProfile: "openai_compatible", model: "nvidia/nemotron-3.5-lightning-30b-a3b", label: "nvidia-key-4", modelEnv: { NVIDIA_API_KEY: "nvapi-4" } },
+        { providerProfile: "ollama", model: "qwen3.5:9b", label: "ollama" },
+      ],
+      onFallback: (ev) => wrapEvents.push(`${ev.fromLabel}->${ev.toLabel}`),
+      timeoutMs: 30_000,
+    });
+
+    try {
+      // Phase 1: advance active key to nvidia-key-4
+      const r1 = await wrapAdapter.fix({
+        issue: { key: "VP-WRAP-1", rule: "ts:S1481", type: "CODE_SMELL", severity: "MINOR", file: "src/w1.ts", message: "u", effortMinutes: 5 },
+        worktree: wt,
+        attempt: 1,
+      });
+      expect(r1.ok).toBe(true);
+      expect(wrapAdapter.getActiveProvider().label).toBe("nvidia-key-4");
+
+      // Phase 2: nvidia-key-4 fails -> must check key-1, key-2 (succeeds!) without invoking Ollama
+      writeFileSync(join(wrapDir, "phase.txt"), "2", "utf8");
+      const r2 = await wrapAdapter.fix({
+        issue: { key: "VP-WRAP-2", rule: "ts:S1481", type: "CODE_SMELL", severity: "MINOR", file: "src/w2.ts", message: "u", effortMinutes: 5 },
+        worktree: wt,
+        attempt: 1,
+      });
+      expect(r2.ok).toBe(true);
+      expect(r2.providerProfile).toBe("openai_compatible");
+      expect(r2.summary).toContain("ok via nvapi-2");
+      expect(wrapAdapter.getActiveProvider().label).toBe("nvidia-key-2");
+
+      // Phase 3: key-2 rate-limits and key-3, key-4, key-1 all fail -> only then Ollama
+      writeFileSync(join(wrapDir, "phase.txt"), "3", "utf8");
+      const r3 = await wrapAdapter.fix({
+        issue: { key: "VP-WRAP-3", rule: "ts:S1481", type: "CODE_SMELL", severity: "MINOR", file: "src/w3.ts", message: "u", effortMinutes: 5 },
+        worktree: wt,
+        attempt: 1,
+      });
+      expect(r3.ok).toBe(true);
+      expect(r3.providerProfile).toBe("ollama");
+      expect(r3.usedFallback).toBe(true);
+    } finally {
+      wrapAdapter.dispose();
+    }
+
+    const traceWrap = readFileSync(join(wrapDir, "trace-wrap.jsonl"), "utf8").trim().split("\n");
+    expect(traceWrap).toEqual([
+      "1:openai_compatible:nvapi-1",
+      "1:openai_compatible:nvapi-2",
+      "1:openai_compatible:nvapi-3",
+      "1:openai_compatible:nvapi-4",
+      "2:openai_compatible:nvapi-4",
+      "2:openai_compatible:nvapi-1",
+      "2:openai_compatible:nvapi-2",
+      "3:openai_compatible:nvapi-2",
+      "3:openai_compatible:nvapi-3",
+      "3:openai_compatible:nvapi-4",
+      "3:openai_compatible:nvapi-1",
+      "3:ollama:",
+    ]);
+    expect(wrapEvents).toEqual([
+      "nvidia-key-1->nvidia-key-2",
+      "nvidia-key-2->nvidia-key-3",
+      "nvidia-key-3->nvidia-key-4",
+      "nvidia-key-4->nvidia-key-1",
+      "nvidia-key-1->nvidia-key-2",
+      "nvidia-key-2->nvidia-key-3",
+      "nvidia-key-3->nvidia-key-4",
+      "nvidia-key-4->nvidia-key-1",
+      "nvidia-key-1->ollama",
+    ]);
   });
 });
 

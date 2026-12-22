@@ -264,6 +264,41 @@ export class TirionFixerAdapter implements FixerPort {
     return this.targets[index] ?? this.primaryTarget;
   }
 
+  /**
+   * Builds candidate indices starting at `startIdx`: when on an NVIDIA/primary key,
+   * wraps around across every remaining key in that provider before trying Ollama last.
+   */
+  private buildAttemptOrder(startIdx: number): number[] {
+    const startTarget = this.targetAt(startIdx);
+    const primaryProfile = this.primaryTarget.providerProfile ?? "";
+    const inPrimaryGroup =
+      primaryProfile !== "ollama" &&
+      (startTarget.providerProfile ?? "") === primaryProfile;
+    if (!inPrimaryGroup) {
+      const linear: number[] = [];
+      for (let i = startIdx; i < this.targets.length; i += 1) {
+        linear.push(i);
+      }
+      return linear;
+    }
+
+    const primaryGroup: number[] = [];
+    const nonPrimaryFallbacks: number[] = [];
+    for (let i = 0; i < this.targets.length; i += 1) {
+      if ((this.targetAt(i).providerProfile ?? "") === primaryProfile) {
+        primaryGroup.push(i);
+      } else {
+        nonPrimaryFallbacks.push(i);
+      }
+    }
+    const startPos = primaryGroup.indexOf(startIdx);
+    const wrappedPrimary =
+      startPos === -1
+        ? primaryGroup
+        : [...primaryGroup.slice(startPos), ...primaryGroup.slice(0, startPos)];
+    return [...wrappedPrimary, ...nonPrimaryFallbacks];
+  }
+
   /** Reports which Tirion provider/model target is currently active for subsequent runs. */
   getActiveProvider(): {
     providerProfile?: string;
@@ -434,15 +469,18 @@ export class TirionFixerAdapter implements FixerPort {
   }): Promise<FixerResult> {
     const prompt = buildTirionPrompt(req.issue, req.attempt, req.worktree, req.feedback);
     const startIdx = this.stickyFallback ? this.activeTargetIndex : 0;
+    const attemptOrder = this.buildAttemptOrder(startIdx);
     const firstTarget = this.targetAt(startIdx);
     let totalCost = 0;
     let firstFailureReason = "";
     let lastResult: FixerResult | undefined;
 
-    for (let idx = startIdx; idx < this.targets.length; idx += 1) {
+    for (let stepIdx = 0; stepIdx < attemptOrder.length; stepIdx += 1) {
+      const idx = attemptOrder[stepIdx]!;
       const target = this.targetAt(idx);
-      if (idx > startIdx && lastResult) {
-        const prevTarget = this.targetAt(idx - 1);
+      if (stepIdx > 0 && lastResult) {
+        const prevIdx = attemptOrder[stepIdx - 1]!;
+        const prevTarget = this.targetAt(prevIdx);
         const reason = lastResult.summary || "Primary Tirion provider failed";
         if (!firstFailureReason) {
           firstFailureReason = reason;
@@ -474,7 +512,7 @@ export class TirionFixerAdapter implements FixerPort {
 
       if (result.ok) {
         const usedFallback = idx > 0;
-        const switchedThisCall = idx > startIdx;
+        const switchedThisCall = stepIdx > 0;
         const summary = switchedThisCall
           ? `[fallback ${formatTargetLabel(firstTarget)} -> ${formatTargetLabel(target)}: ${firstFailureReason}] ${result.summary}`
           : result.summary;
@@ -487,7 +525,8 @@ export class TirionFixerAdapter implements FixerPort {
       }
     }
 
-    const lastTarget = this.targetAt(this.targets.length - 1);
+    const lastIdx = attemptOrder[attemptOrder.length - 1] ?? startIdx;
+    const lastTarget = this.targetAt(lastIdx);
     const fallbackSummary =
       firstFailureReason && this.targets.length > 1 && lastResult
         ? `[fallback ${formatTargetLabel(firstTarget)} -> ${formatTargetLabel(lastTarget)}: ${firstFailureReason}] ${lastResult.summary}`
