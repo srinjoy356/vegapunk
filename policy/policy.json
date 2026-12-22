@@ -6,6 +6,7 @@
   "autoMerge": true,
   "maxChangedLines": 40,
   "maxFixAttempts": 3,
+  "maxPrCiRetries": 2,
   "skipTestPaths": true,
   "allowedFileExtensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
   "blockedRules": ["typescript:S9383"],

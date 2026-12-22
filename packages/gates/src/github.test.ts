@@ -11,7 +11,7 @@ import {
   AdapterParseError,
 } from "./errors.js";
 import type { CommandExecutor } from "./exec.js";
-import { GitHubScmAdapter, assertSafeFeatureBranch } from "./github.js";
+import { GitHubScmAdapter, assertSafeFeatureBranch, extractCiFailureLogTail } from "./github.js";
 import type { FetchLike } from "./http.js";
 
 const TEST_GH_CONFIG: GitHubAdapterConfig = {
@@ -503,5 +503,100 @@ describe("github scm adapter", () => {
       "PATCH /repos/Sourjya-Saha/marked/pulls/42",
       "DELETE /repos/Sourjya-Saha/marked/git/refs/heads/vegapunk/VP-42",
     ]);
+  });
+
+  it("extracts CI failure logs and classifies PR check-runs as FAIL, PENDING, PASS, or NONE", async () => {
+    const emptyTail = extractCiFailureLogTail("   \n ");
+    expect(emptyTail).toBe("");
+    const extracted = extractCiFailureLogTail(
+      [
+        "2026-12-23T00:00:01Z step started",
+        "2026-12-23T00:00:02Z @rollup/plugin-typescript TS1005: ':' expected",
+        "2026-12-23T00:00:03Z in src/inject/dynamic-theme/variables.ts(831,20)",
+        "2026-12-23T00:00:04Z ELIFECYCLE Command failed.",
+      ].join("\n")
+    );
+    expect(extracted).toContain("TS1005");
+    expect(extracted).toContain("variables.ts(831,20)");
+
+    let scenario: "fail" | "pending" | "pass" | "none" = "fail";
+    const fetchImpl: FetchLike = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/pulls/48")) {
+        return jsonResponse({
+          number: 48,
+          html_url: "https://github.com/Sourjya-Saha/marked/pull/48",
+          state: "open",
+          merged: false,
+          head: { ref: "vegapunk/VP-48", sha: scenario === "none" ? "" : "abc123headsha" },
+        });
+      }
+      if (url.includes("/commits/abc123headsha/check-runs")) {
+        if (scenario === "fail") {
+          return jsonResponse({
+            total_count: 3,
+            check_runs: [
+              { id: 1001, name: "SonarCloud Code Analysis", status: "completed", conclusion: "success" },
+              { id: 1002, name: "Unit tests", status: "completed", conclusion: "success" },
+              {
+                id: 1003,
+                name: "Run code tests / Run tests",
+                status: "completed",
+                conclusion: "failure",
+                html_url: "https://github.com/Sourjya-Saha/marked/actions/runs/9/job/1003",
+                output: { title: "Build failed", summary: "Rollup TS error" },
+              },
+            ],
+          });
+        }
+        if (scenario === "pending") {
+          return jsonResponse({
+            total_count: 2,
+            check_runs: [
+              { id: 1001, name: "SonarQube Cloud", status: "completed", conclusion: "success" },
+              { id: 1004, name: "Run code tests", status: "in_progress", conclusion: null },
+            ],
+          });
+        }
+        return jsonResponse({
+          total_count: 2,
+          check_runs: [
+            { id: 1001, name: "SonarCloud Scan", status: "completed", conclusion: "success" },
+            { id: 1005, name: "Run code tests", status: "completed", conclusion: "success" },
+          ],
+        });
+      }
+      if (url.endsWith("/actions/jobs/1003/logs")) {
+        return new Response(
+          "token github_pat_secret_987654\nerror TS2304: Cannot find name 'foo' in src/ui/options/index.tsx",
+          { status: 200 }
+        );
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const scm = new GitHubScmAdapter({ config: TEST_GH_CONFIG, fetchImpl });
+
+    const failStatus = await scm.pullRequestCiStatus(48);
+    expect(failStatus.status).toBe("FAIL");
+    expect(failStatus.passingCount).toBe(1);
+    expect(failStatus.failures).toHaveLength(1);
+    expect(failStatus.failures[0]?.name).toBe("Run code tests / Run tests");
+    expect(failStatus.failures[0]?.logTail).toContain("src/ui/options/index.tsx");
+    expect(failStatus.failures[0]?.logTail).not.toContain("github_pat_secret_987654");
+
+    scenario = "pending";
+    const pendingStatus = await scm.pullRequestCiStatus(48);
+    expect(pendingStatus.status).toBe("PENDING");
+    expect(pendingStatus.pendingNames).toEqual(["Run code tests"]);
+
+    scenario = "pass";
+    const passStatus = await scm.pullRequestCiStatus(48);
+    expect(passStatus.status).toBe("PASS");
+    expect(passStatus.passingCount).toBe(1);
+
+    scenario = "none";
+    const noneStatus = await scm.pullRequestCiStatus(48);
+    expect(noneStatus.status).toBe("NONE");
   });
 });

@@ -37,6 +37,7 @@ export const PolicySchema = z.object({
   autoMerge: z.boolean(),
   maxChangedLines: z.number().int().positive(),
   maxFixAttempts: z.number().int().min(1).max(10).optional(),
+  maxPrCiRetries: z.number().int().min(0).max(5).optional(),
   skipTestPaths: z.boolean().optional(),
   allowedFileExtensions: z.array(z.string().min(1)).optional(),
   blockedRules: z.array(z.string().min(1)).optional(),
