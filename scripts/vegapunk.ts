@@ -167,6 +167,7 @@ export async function writeMorningReportFiles(
   const comicPath = join(shiftDir, "comic.svg");
   const digestHtmlPath = join(shiftDir, "digest.html");
   const digestTextPath = join(shiftDir, "digest.txt");
+  const voiceScriptPath = join(shiftDir, "voice-script.json");
   writeFileSync(mdPath, report.markdown, "utf8");
   writeFileSync(htmlPath, report.html, "utf8");
   writeFileSync(discordPath, report.discordMessage, "utf8");
@@ -189,6 +190,12 @@ export async function writeMorningReportFiles(
   if (report.digestText) {
     writeFileSync(digestTextPath, report.digestText, "utf8");
     reportPaths.push(digestTextPath);
+  }
+  if (report.voiceScript) {
+    const voiceJson = `${JSON.stringify(report.voiceScript, null, 2)}\n`;
+    writeFileSync(voiceScriptPath, voiceJson, "utf8");
+    reportPaths.push(voiceScriptPath);
+    reportHashes.voiceScriptSha256 = sha256Text(voiceJson);
   }
   return {
     report,

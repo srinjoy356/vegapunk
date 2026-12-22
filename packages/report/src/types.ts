@@ -234,6 +234,23 @@ export interface MorningReportOutput {
   digestHtml?: string;
   digestText?: string;
   comicSvg?: string;
+  voiceScript?: {
+    shiftId: string;
+    hasSynthetic: boolean;
+    headline: string;
+    estimatedTotalSeconds: number;
+    fullText: string;
+    lines: Array<{
+      satellite: ReportSatelliteKey;
+      speakerLabel: string;
+      pitch: number;
+      rate: number;
+      text: string;
+      sourceEventIds: string[];
+      durationSecondsEst: number;
+    }>;
+    allSourceEventIds: string[];
+  };
   sonarEvidence?: SonarBeforeAfterEvidence;
   satelliteNotes?: Record<ReportSatelliteKey, string>;
   sanitizedSatellites?: ReportSatelliteKey[];

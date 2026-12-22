@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import type { ReportData } from "@vegapunk/report";
 import { ComicStrip } from "./ComicStrip.js";
+import { VoiceBriefingPlayer } from "./VoiceBriefingPlayer.js";
 import { splitRedactedSegments, type MorningNewspaperViewModel } from "./morningNewspaperModel.js";
 import { MORNING_NEWSPAPER_CSS } from "./morningNewspaperStyles.js";
 
@@ -125,7 +126,7 @@ export function MorningNewspaper({
             <b>{model.dispatchLabel}</b>
           </div>
           <nav>
-            {["Summary", "Comic", "Corrections", "Bouncer", "Wanted", "Lineup", "Failures", "Columnists"].map(
+            {["Summary", "Briefing", "Comic", "Corrections", "Bouncer", "Wanted", "Lineup", "Failures", "Columnists"].map(
               (label) => (
                 <a key={label} href={`#${label.toLowerCase()}`}>
                   {label.toUpperCase()}
@@ -520,6 +521,7 @@ export function MorningNewspaper({
           ))}
         </section>
 
+        {reportData && <VoiceBriefingPlayer reportData={reportData} />}
         {reportData && <ComicStrip reportData={reportData} />}
 
         <footer className="end">

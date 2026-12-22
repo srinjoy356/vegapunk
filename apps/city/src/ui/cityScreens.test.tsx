@@ -4,6 +4,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { generateMorningReport, isCompliantSatelliteNote, buildReportData } from "@vegapunk/report";
 import { ComicStrip, triggerComicPngExport, triggerComicSvgExport } from "./ComicStrip.js";
+import {
+  VoiceBriefingPlayer,
+  beginVoicePlaybackSession,
+  performVoiceControlAction,
+  resolveVoicePlayButtonLabel,
+} from "./VoiceBriefingPlayer.js";
 import { foldLedger } from "../state/reducer.js";
 import { buildReportSatelliteCards, parseJsonlEvents } from "./cityViewHelpers.js";
 import {
@@ -553,5 +559,141 @@ describe("city: extracted screen views", () => {
     expect(comicOnlyHtml).toContain("comic-strip-section");
     expect(comicOnlyHtml).toContain("EXPORT PNG");
     expect(comicOnlyHtml).not.toContain("SIMULATED");
+
+    const voiceUnavailableHtml = renderToStaticMarkup(
+      <VoiceBriefingPlayer reportData={buildReportData([])} speechAvailableOverride={false} />
+    );
+    expect(voiceUnavailableHtml).toContain("voice-briefing-section");
+    expect(voiceUnavailableHtml).toContain("Audio playback unavailable in this browser");
+    expect(voiceUnavailableHtml).not.toContain("voice-play-btn");
+    expect(voiceUnavailableHtml).toContain("voice-transcript-list");
+
+    const voiceAvailableHtml = renderToStaticMarkup(
+      <VoiceBriefingPlayer
+        reportData={buildReportData(loadFixtureEvents())}
+        speechAvailableOverride={true}
+        initialPlaybackState="playing"
+        initialActiveIndex={1}
+      />
+    );
+    expect(voiceAvailableHtml).toContain("voice-play-btn");
+    expect(voiceAvailableHtml).toContain("RESTART BRIEFING");
+    expect(voiceAvailableHtml).toContain("voice-pause-btn");
+    expect(voiceAvailableHtml).toContain("voice-stop-btn");
+    expect(voiceAvailableHtml).toContain("mnp-voice-row is-active");
+    expect(voiceAvailableHtml).toContain("SIMULATED");
+
+    const voicePausedHtml = renderToStaticMarkup(
+      <VoiceBriefingPlayer
+        reportData={buildReportData([])}
+        speechAvailableOverride={true}
+        initialPlaybackState="paused"
+      />
+    );
+    expect(voicePausedHtml).toContain("RESUME BRIEFING");
+    expect(resolveVoicePlayButtonLabel("idle")).toBe("PLAY BRIEFING");
+    expect(resolveVoicePlayButtonLabel("paused")).toBe("RESUME BRIEFING");
+    expect(resolveVoicePlayButtonLabel("playing")).toBe("RESTART BRIEFING");
+
+    let stoppedPrev = false;
+    let startedIdx = -1;
+    let resetCalls = 0;
+    const ctrl = beginVoicePlaybackSession({
+      lines: [],
+      previousController: {
+        pause: () => undefined,
+        resume: () => undefined,
+        stop: () => {
+          stoppedPrev = true;
+        },
+      },
+      playImpl: (_lines, cb) => {
+        cb.onLineStart?.(0);
+        cb.onDone?.();
+        return { pause: () => undefined, resume: () => undefined, stop: () => undefined };
+      },
+      onLineStart: (idx) => {
+        startedIdx = idx;
+      },
+      onReset: () => {
+        resetCalls += 1;
+      },
+    });
+    expect(ctrl).toBeDefined();
+    expect(stoppedPrev).toBe(true);
+    expect(startedIdx).toBe(0);
+    expect(resetCalls).toBe(1);
+
+    let mockState: "idle" | "playing" | "paused" = "idle";
+    let mockActive: number | null = null;
+    let mockCtrl: { pause: () => void; resume: () => void; stop: () => void } | null = null;
+    let resumed = false;
+    performVoiceControlAction({
+      action: "play",
+      speechAvailable: false,
+      playbackState: mockState,
+      lines: [],
+      controller: mockCtrl,
+      setController: (c) => { mockCtrl = c; },
+      setPlaybackState: (s) => { mockState = s; },
+      setActiveIndex: (i) => { mockActive = i; },
+    });
+    expect(mockState).toBe("idle");
+
+    performVoiceControlAction({
+      action: "play",
+      speechAvailable: true,
+      playbackState: mockState,
+      lines: [],
+      controller: mockCtrl,
+      playImpl: () => ({
+        pause: () => undefined,
+        resume: () => { resumed = true; },
+        stop: () => undefined,
+      }),
+      setController: (c) => { mockCtrl = c; },
+      setPlaybackState: (s) => { mockState = s; },
+      setActiveIndex: (i) => { mockActive = i; },
+    });
+    expect(mockState).toBe("playing");
+    expect(mockActive).toBe(0);
+
+    performVoiceControlAction({
+      action: "pause",
+      speechAvailable: true,
+      playbackState: mockState,
+      lines: [],
+      controller: mockCtrl,
+      setController: (c) => { mockCtrl = c; },
+      setPlaybackState: (s) => { mockState = s; },
+      setActiveIndex: (i) => { mockActive = i; },
+    });
+    expect(mockState).toBe("paused");
+
+    performVoiceControlAction({
+      action: "play",
+      speechAvailable: true,
+      playbackState: mockState,
+      lines: [],
+      controller: mockCtrl,
+      setController: (c) => { mockCtrl = c; },
+      setPlaybackState: (s) => { mockState = s; },
+      setActiveIndex: (i) => { mockActive = i; },
+    });
+    expect(resumed).toBe(true);
+    expect(mockState).toBe("playing");
+
+    performVoiceControlAction({
+      action: "stop",
+      speechAvailable: true,
+      playbackState: mockState,
+      lines: [],
+      controller: mockCtrl,
+      setController: (c) => { mockCtrl = c; },
+      setPlaybackState: (s) => { mockState = s; },
+      setActiveIndex: (i) => { mockActive = i; },
+    });
+    expect(mockState).toBe("idle");
+    expect(mockActive).toBeNull();
   });
 });

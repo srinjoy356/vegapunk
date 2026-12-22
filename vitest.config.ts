@@ -32,6 +32,7 @@ export default defineConfig({
         "apps/city/src/ui/ShiftAudioPlayer.tsx",
         "apps/city/src/ui/AgentMovement.ts",
         "apps/city/src/ui/comicExportShim.ts",
+        "apps/city/src/ui/speechBriefingShim.ts",
         "apps/city/src/ui/uiAssets.ts",
         "apps/city/src/ui/city-types.ts",
         "apps/city/src/state/types.ts"

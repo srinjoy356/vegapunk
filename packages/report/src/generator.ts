@@ -1,6 +1,7 @@
 import type { LedgerEvent } from "@vegapunk/contract";
 import { buildComicSpec, renderComicSvg } from "./comic.js";
 import { buildEmailDigest } from "./digest.js";
+import { buildVoiceScript } from "./voice.js";
 import { buildReportData } from "./report-data.js";
 import { scrubReportText } from "./scrub.js";
 import type {
@@ -1038,6 +1039,7 @@ export function generateMorningReport(
 
   const comicSvg = renderComicSvg(buildComicSpec(reportData));
   const digest = buildEmailDigest(reportData, { satelliteNotes: notes });
+  const voiceScript = buildVoiceScript(reportData);
 
   return {
     summary: s,
@@ -1049,6 +1051,7 @@ export function generateMorningReport(
     digestHtml: digest.html,
     digestText: digest.text,
     comicSvg,
+    voiceScript,
     satelliteNotes: notes,
     ...(options.sonarEvidence ? { sonarEvidence: options.sonarEvidence } : {}),
     ...(sanitizedSatellites.length > 0 ? { sanitizedSatellites } : {}),

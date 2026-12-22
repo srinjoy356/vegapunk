@@ -98,6 +98,7 @@ describe("scripts/vegapunk CLI", () => {
     expect(existsSync(join(outDir, "comic.svg"))).toBe(true);
     expect(existsSync(join(outDir, "digest.html"))).toBe(true);
     expect(existsSync(join(outDir, "digest.txt"))).toBe(true);
+    expect(existsSync(join(outDir, "voice-script.json"))).toBe(true);
 
     const reportMd = readFileSync(join(outDir, "report.md"), "utf8");
     expect(reportMd).toContain("cli-test");
@@ -107,6 +108,7 @@ describe("scripts/vegapunk CLI", () => {
     expect(hashes?.markdownSha256).toMatch(/^[a-f0-9]{64}$/);
     expect(hashes?.comicSha256).toMatch(/^[a-f0-9]{64}$/);
     expect(hashes?.digestSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(hashes?.voiceScriptSha256).toMatch(/^[a-f0-9]{64}$/);
 
     const codeReport = await runCli(
       ["report", "--shift-id", "cli-test", "--out", outDir],
