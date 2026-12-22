@@ -62,6 +62,7 @@ import {
   type SonarSnapshotMetrics,
 } from "@vegapunk/report";
 import { createShowcaseFakePorts } from "@vegapunk/testing";
+import { notifyDigestForShift, type DigestSendOutcome } from "./digest-mailer.js";
 
 export function getArg(args: readonly string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
@@ -164,6 +165,8 @@ export async function writeMorningReportFiles(
   const htmlPath = join(shiftDir, "report.html");
   const discordPath = join(shiftDir, "discord.txt");
   const comicPath = join(shiftDir, "comic.svg");
+  const digestHtmlPath = join(shiftDir, "digest.html");
+  const digestTextPath = join(shiftDir, "digest.txt");
   writeFileSync(mdPath, report.markdown, "utf8");
   writeFileSync(htmlPath, report.html, "utf8");
   writeFileSync(discordPath, report.discordMessage, "utf8");
@@ -177,6 +180,15 @@ export async function writeMorningReportFiles(
     writeFileSync(comicPath, report.comicSvg, "utf8");
     reportPaths.push(comicPath);
     reportHashes.comicSha256 = sha256Text(report.comicSvg);
+  }
+  if (report.digestHtml) {
+    writeFileSync(digestHtmlPath, report.digestHtml, "utf8");
+    reportPaths.push(digestHtmlPath);
+    reportHashes.digestSha256 = sha256Text(report.digestHtml);
+  }
+  if (report.digestText) {
+    writeFileSync(digestTextPath, report.digestText, "utf8");
+    reportPaths.push(digestTextPath);
   }
   return {
     report,
@@ -968,6 +980,14 @@ export async function runRealShiftCommand(
               fetchImpl: overrides.slackFetch,
             });
           }
+          if (!args.includes("--no-digest-send")) {
+            await notifyDigestForShift({
+              report: rep.report,
+              shiftDir: summary.shiftDir,
+              env,
+              force: args.includes("--force-digest"),
+            });
+          }
           return {
             reportPaths: [...generatedReports, scrubbedPath],
             reportHashes: rep.reportHashes,
@@ -1196,6 +1216,19 @@ export async function runReportCommand(
     });
   }
 
+  let digestDelivery: DigestSendOutcome | undefined;
+  const shouldNotifyDigest =
+    !args.includes("--no-digest-send") &&
+    (args.includes("--digest-send") || !rep.report.summary.hasSynthetic);
+  if (shouldNotifyDigest) {
+    digestDelivery = await notifyDigestForShift({
+      report: rep.report,
+      shiftDir,
+      env: options.env ?? process.env,
+      force: args.includes("--force-digest"),
+    });
+  }
+
   console.log(
     JSON.stringify(
       {
@@ -1204,12 +1237,67 @@ export async function runReportCommand(
         reportPaths: rep.reportPaths,
         reportHashes: rep.reportHashes,
         ...(slackDelivery ? { slackDelivery } : {}),
+        ...(digestDelivery ? { digestDelivery } : {}),
       },
       null,
       2
     )
   );
   return { exitCode: 0, reportPaths: rep.reportPaths, slackDelivery };
+}
+
+export async function runDigestCommand(
+  args: readonly string[],
+  repoRoot: string = process.cwd(),
+  options: {
+    env?: Readonly<Record<string, string | undefined>>;
+    allowStartTls?: boolean;
+    sendImpl?: Parameters<typeof notifyDigestForShift>[0]["sendImpl"];
+  } = {}
+): Promise<{
+  exitCode: number;
+  reportPaths?: string[];
+  digestDelivery?: DigestSendOutcome;
+}> {
+  const shiftId = getArg(args, "--shift-id") ?? "fake-s01";
+  const shiftDir = resolve(repoRoot, getArg(args, "--out") ?? join("runs", shiftId));
+  const ledgerPath = join(shiftDir, "ledger.jsonl");
+  if (!existsSync(ledgerPath)) {
+    console.error(`Ledger not found at ${ledgerPath}`);
+    return { exitCode: 2 };
+  }
+  const beforeArg = getArg(args, "--before");
+  const afterArg = getArg(args, "--after");
+  const rep = await writeMorningReportFiles(shiftDir, {
+    ...(beforeArg ? { beforePath: resolve(repoRoot, beforeArg) } : {}),
+    ...(afterArg ? { afterPath: resolve(repoRoot, afterArg) } : {}),
+  });
+  let digestDelivery: DigestSendOutcome | undefined;
+  if (!args.includes("--no-digest-send")) {
+    digestDelivery = await notifyDigestForShift({
+      report: rep.report,
+      shiftDir,
+      env: options.env ?? process.env,
+      force: args.includes("--force-digest"),
+      allowStartTls: options.allowStartTls,
+      sendImpl: options.sendImpl,
+    });
+  }
+  console.log(
+    JSON.stringify(
+      {
+        shiftId,
+        shiftDir,
+        subject: rep.report.digestSubject,
+        reportPaths: rep.reportPaths,
+        reportHashes: rep.reportHashes,
+        ...(digestDelivery ? { digestDelivery } : {}),
+      },
+      null,
+      2
+    )
+  );
+  return { exitCode: 0, reportPaths: rep.reportPaths, digestDelivery };
 }
 
 export function runScrubCommand(
@@ -1429,6 +1517,10 @@ export async function runCli(
     return (await runReportCommand(args.slice(1), repoRoot)).exitCode;
   }
 
+  if (cmd === "digest") {
+    return (await runDigestCommand(args.slice(1), repoRoot)).exitCode;
+  }
+
   if (cmd === "scrub") {
     return runScrubCommand(args.slice(1), repoRoot, process.env).exitCode;
   }
@@ -1460,7 +1552,7 @@ export async function runCli(
   }
 
   console.error(
-    "Usage: pnpm vegapunk <shift [--fake [--step-delay-ms <ms>]] | provider [status|ollama|nvidia] | doctor | status | snapshot | scrub | report | replay-bundle | kill-switch | watchdog> [options]"
+    "Usage: pnpm vegapunk <shift [--fake [--step-delay-ms <ms>]] | provider [status|ollama|nvidia] | doctor | status | snapshot | scrub | report | digest | replay-bundle | kill-switch | watchdog> [options]"
   );
   return 2;
 }
