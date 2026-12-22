@@ -15,6 +15,7 @@ import {
   scrubLedgerFile,
   scrubText,
   writeHeartbeat,
+  writeTextAtomicSafe,
 } from "./index.js";
 
 const tempDirs: string[] = [];
@@ -194,6 +195,50 @@ describe("ledger: heartbeat", () => {
     expect(loaded?.pid).toBe(1234);
     expect(isHeartbeatStale(loaded, new Date(t0.getTime() + 5_000), 15_000)).toBe(false);
     expect(isHeartbeatStale(loaded, new Date(t0.getTime() + 20_000), 15_000)).toBe(true);
+
+    // Fallback gracefully on Windows EPERM rename lock without crashing heartbeat tick
+    const lockedHbPath = join(dir, ".vegapunk", "heartbeat-locked.json");
+    writeHeartbeat(
+      lockedHbPath,
+      { pid: 5678, ts: t0.toISOString(), shiftId: "s-lock" },
+      {
+        rename: () => {
+          throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+        },
+      }
+    );
+    expect(readHeartbeat(lockedHbPath)?.pid).toBe(5678);
+
+    // Swallow double EPERM during heartbeat tick, but rethrow non-lock or strict errors
+    expect(() =>
+      writeHeartbeat(
+        lockedHbPath,
+        { pid: 9999, ts: t0.toISOString(), shiftId: "s-skip" },
+        {
+          rename: () => {
+            throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+          },
+          writeFile: () => {
+            throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+          },
+        }
+      )
+    ).not.toThrow();
+
+    expect(() =>
+      writeTextAtomicSafe(
+        lockedHbPath,
+        "x",
+        {
+          ignoreLockFailure: false,
+          fsOps: {
+            rename: () => {
+              throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+            },
+          },
+        }
+      )
+    ).toThrow("ENOENT");
   });
 });
 
