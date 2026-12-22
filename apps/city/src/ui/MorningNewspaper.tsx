@@ -1,11 +1,12 @@
-import { type CSSProperties } from "react";
-import type { MorningNewspaperViewModel } from "./morningNewspaperModel.js";
+import { useState, type CSSProperties } from "react";
+import { splitRedactedSegments, type MorningNewspaperViewModel } from "./morningNewspaperModel.js";
 import { MORNING_NEWSPAPER_CSS } from "./morningNewspaperStyles.js";
 
 export interface MorningNewspaperProps {
   model: MorningNewspaperViewModel;
   asset?: (file: string) => string;
   copied?: boolean;
+  initialNightEdition?: boolean;
   onCopyDiscord?: () => void;
   onExportMd?: () => void;
   onExportHtml?: () => void;
@@ -22,11 +23,33 @@ export interface MorningNewspaperProps {
 
 const DEFAULT_ASSET = (file: string): string => `./newspaper/${file}`;
 
-/** Renders the exact Egghead Morning Newspaper broadsheet dynamically from live shift data. */
+function RedactedText({ text }: { text: string }) {
+  const segments = splitRedactedSegments(text);
+  return (
+    <>
+      {segments.map((seg, idx) =>
+        seg.kind === "redact" ? (
+          <mark
+            key={idx}
+            className="mnp-redact"
+            title={`Scrubbed by ledger privacy filter (${seg.value})`}
+          >
+            ████████
+          </mark>
+        ) : (
+          <span key={idx}>{seg.value}</span>
+        )
+      )}
+    </>
+  );
+}
+
+/** Renders the deadpan Egghead Morning Newspaper broadsheet driven strictly by ledger & Sonar data. */
 export function MorningNewspaper({
   model,
   asset = DEFAULT_ASSET,
   copied = false,
+  initialNightEdition = false,
   onCopyDiscord,
   onExportMd,
   onExportHtml,
@@ -40,6 +63,8 @@ export function MorningNewspaper({
   onCancelApprove,
   onConfirmApprove,
 }: MorningNewspaperProps) {
+  const [nightEdition, setNightEdition] = useState(initialNightEdition);
+
   const openExternal = (url: string | undefined, cb?: () => void) => {
     if (cb) {
       cb();
@@ -50,14 +75,38 @@ export function MorningNewspaper({
     }
   };
 
+  const newsroomBriefs = [
+    model.correctionNotice,
+    ...model.obituaries,
+    ...model.awards,
+    model.weather,
+    model.classifieds,
+    model.rateLimitWire,
+    ...(model.quoteOfTheNight ? [model.quoteOfTheNight] : []),
+  ];
+
   return (
     <div
-      className="mnp"
+      className={`mnp ${nightEdition ? "is-night-edition" : ""}`}
       data-testid="morning-newspaper"
       style={{ "--paper": `url("${asset("paper.jpg")}")` } as CSSProperties}
     >
       <style>{MORNING_NEWSPAPER_CSS}</style>
       <div className="sheet">
+        <div className="edition-bar">
+          <span>{model.motto}</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span>{model.priceLabel}</span>
+            <button
+              type="button"
+              data-testid="newspaper-theme-toggle"
+              onClick={() => setNightEdition((v) => !v)}
+            >
+              {nightEdition ? "SUNRISE EDITION" : "NIGHT EDITION"}
+            </button>
+          </div>
+        </div>
+
         <header>
           <h1 className="mast" aria-label="Vegapunk, Egghead City Office: Morning Newspaper">
             <img src={asset("masthead.png")} alt="" />
@@ -72,9 +121,9 @@ export function MorningNewspaper({
             <b>{model.dispatchLabel}</b>
           </div>
           <nav>
-            {["Office", "Issues", "Gates", "Ledger", "Failures", "Evidence", "Crew log"].map(
+            {["Summary", "Corrections", "Bouncer", "Wanted", "Lineup", "Failures", "Columnists"].map(
               (label) => (
-                <a key={label} href={`#${label.toLowerCase().replaceAll(" ", "-")}`}>
+                <a key={label} href={`#${label.toLowerCase()}`}>
                   {label.toUpperCase()}
                 </a>
               )
@@ -82,11 +131,23 @@ export function MorningNewspaper({
           </nav>
         </header>
 
-        <h2 className="headline" id="office">
+        <h2 className="headline" id="summary">
           {model.headline}
         </h2>
         <p className="deck">{model.deck}</p>
-        <figure>
+
+        <section className="summary5" data-testid="five-line-summary">
+          <div className="summary5-hdr">Five-Line Shift Ledger Summary</div>
+          <ul className="summary5-list">
+            {model.fiveLineSummary.map((row) => (
+              <li key={row.label} title={`Event: ${row.eventId}`}>
+                <b>{row.label.toUpperCase()}:</b> <RedactedText text={row.value} />
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <figure id="office">
           <div className="photo">
             <img src={asset("office.jpg")} alt="Egghead City Office floor map" />
           </div>
@@ -139,6 +200,157 @@ export function MorningNewspaper({
           ))}
         </section>
 
+        <div className="bar mid" id="corrections">
+          <h2>CORRECTIONS, OBITUARIES &amp; NEWSROOM WIRE</h2>
+          <span>HOVER ANY CARD FOR EVENT ID</span>
+        </div>
+        <section className="briefs-grid">
+          {newsroomBriefs.map((card, idx) => (
+            <article
+              key={`${card.title}-${idx}`}
+              className="brief-card"
+              title={`Event: ${card.eventId}`}
+            >
+              <h4>{card.title}</h4>
+              {card.badgeText && (
+                <span className={`stamp-pill is-${card.badgeTone ?? "rejected"}`}>
+                  {card.badgeText}
+                </span>
+              )}
+              <p>
+                <RedactedText text={card.text} />
+              </p>
+            </article>
+          ))}
+        </section>
+
+        <section className="visual-duo" id="bouncer">
+          <div className="bouncer" data-testid="bouncer-funnel">
+            <div className="bouncer-head">
+              <img src={asset("portrait_a4d2d3.png")} alt="Pythagoras at the door" />
+              <div>
+                <h3>THE BOUNCER FUNNEL</h3>
+                <small>Pythagoras checks IDs at every verification gate</small>
+              </div>
+            </div>
+            {model.bouncerFunnel.map((stage) => (
+              <div
+                key={stage.label}
+                className="bouncer-step"
+                title={`Event: ${stage.eventId}`}
+              >
+                <span>{stage.label}</span>
+                <div className="bouncer-track">
+                  <div className="bouncer-fill" style={{ width: `${stage.percent}%` }} />
+                </div>
+                <b>
+                  {stage.count}
+                  {stage.dropped > 0 ? ` (-${stage.dropped})` : ""}
+                </b>
+              </div>
+            ))}
+          </div>
+
+          <aside
+            className="receipt"
+            data-testid="thermal-receipt"
+            title={`Event: ${model.thermalReceipt.eventId}`}
+          >
+            <div className="receipt-hdr">
+              <b>EGGHEAD COMPUTE MART</b>
+              <div>LEDGER THERMAL RECEIPT</div>
+            </div>
+            {model.thermalReceipt.items.map((item) => (
+              <div
+                key={item.label}
+                className="receipt-row"
+                title={`Event: ${item.eventId}`}
+              >
+                <span>{item.label}</span>
+                <span>{item.amount}</span>
+              </div>
+            ))}
+            <div className="receipt-total">
+              <div className="receipt-row">
+                <span>MERGES / ATTEMPTS</span>
+                <span>
+                  {model.thermalReceipt.merged} / {model.thermalReceipt.attempted}
+                </span>
+              </div>
+              <div className="receipt-row">
+                <span>COST PER MERGE</span>
+                <span>{model.thermalReceipt.costPerMerge}</span>
+              </div>
+              <div className="receipt-row">
+                <span>TOTAL SPENT</span>
+                <span>{model.thermalReceipt.totalUsd}</span>
+              </div>
+            </div>
+            <div className="receipt-foot">THANK YOU FOR SHOPPING EGGHEAD</div>
+          </aside>
+        </section>
+
+        {model.cctvFrames.length > 0 && (
+          <>
+            <div className="bar mid">
+              <h2>SECURITY CAMERA LOG (BLACKOUT MOMENTS)</h2>
+              <span>{model.cctvFrames.length} FRAME(S)</span>
+            </div>
+            <section className="cctv-grid" data-testid="cctv-frames">
+              {model.cctvFrames.map((frame) => (
+                <article
+                  key={frame.id}
+                  className="cctv-card"
+                  title={`Event: ${frame.id}`}
+                >
+                  <div className="cctv-frame">
+                    <img src={asset("office.jpg")} alt={frame.cameraLabel} />
+                    <span className="cctv-rec">
+                      {frame.cameraLabel} · {frame.time}
+                    </span>
+                    <div className="cctv-scan" />
+                  </div>
+                  <p>
+                    <RedactedText text={frame.caption} />
+                  </p>
+                </article>
+              ))}
+            </section>
+          </>
+        )}
+
+        {model.wantedPosters.length > 0 && (
+          <>
+            <div className="bar mid" id="wanted">
+              <h2>WANTED: TOUGHEST REJECTED FIXES</h2>
+              <span>BOUNTY IN TECH DEBT MINUTES</span>
+            </div>
+            <section className="wanted-grid" data-testid="wanted-posters">
+              {model.wantedPosters.map((w) => (
+                <article
+                  key={w.id}
+                  className="wanted-card"
+                  title={`Event: ${w.id}`}
+                >
+                  <div className="wanted-banner">WANTED</div>
+                  <div className="wanted-bounty">BOUNTY: {w.debtMinutes}m DEBT</div>
+                  <h4>{w.issueKey}</h4>
+                  <span className={`stamp-pill is-${w.verdictTone}`}>{w.verdictLabel}</span>
+                  <p className="clip">
+                    <RedactedText text={w.clipText} />
+                  </p>
+                  <details>
+                    <summary>DOSSIER ↗</summary>
+                    <p>
+                      <RedactedText text={w.detailText} />
+                    </p>
+                  </details>
+                </article>
+              ))}
+            </section>
+          </>
+        )}
+
         <div className="bar mid" id="failures">
           <h2>WHAT WENT WRONG (HONEST FAILURE LOG)</h2>
           <span>{model.incidentCount} INCIDENTS</span>
@@ -150,38 +362,48 @@ export function MorningNewspaper({
             </div>
           ) : (
             model.incidents.map((inc) => (
-              <article className="box" key={inc.id}>
+              <article className="box" key={inc.id} title={`Event: ${inc.id}`}>
                 <h4>{inc.issueKey}</h4>
                 <img className="stamp" src={asset(inc.stampFile)} alt={inc.stampAlt} />
+                <span className={`stamp-pill is-${inc.verdictTone}`}>{inc.verdictLabel}</span>
                 <b>TIMESTAMP: {inc.time}</b>
-                <p className="clip">{inc.clipText}</p>
+                <p className="clip">
+                  <RedactedText text={inc.clipText} />
+                </p>
                 <details>
                   <summary>DETAILS ↗</summary>
-                  <p>{inc.detailText}</p>
+                  <p>
+                    <RedactedText text={inc.detailText} />
+                  </p>
                 </details>
               </article>
             ))
           )}
         </section>
 
-        <div className="bar" id="evidence">
-          <h2>NEEDS HUMAN &amp; MERGED EVIDENCE BADGES</h2>
+        <div className="bar" id="lineup">
+          <h2>NEEDS HUMAN &amp; MERGED EVIDENCE BADGES (POLICE LINEUP)</h2>
           <span>
             {model.needsHumanCount} QUEUED • {model.mergedCount} MERGED
           </span>
         </div>
-        <section className="grid cards" id="gates">
+        <section className="lineup-strip" id="gates" data-testid="police-lineup">
           {model.evidenceCards.length === 0 ? (
             <div className="empty-note">No queued or merged evidence badges in this shift.</div>
           ) : (
-            model.evidenceCards.map((card) => {
+            model.evidenceCards.map((card, idx) => {
               const showApprove = canApprovePr && !card.isMerged && Boolean(card.prUrl);
               const isConfirming = confirmApproveKey === card.issueKey;
               const isApproving = approvingKey === card.issueKey;
               return (
-                <article key={card.issueKey}>
-                  <h4>{card.issueKey}</h4>
+                <article
+                  key={card.issueKey}
+                  className="lineup-card"
+                  title={`Event: ${card.eventId}`}
+                >
+                  <h4>{card.isMerged ? card.issueKey : `SUSPECT #${idx + 1}: ${card.issueKey}`}</h4>
                   <img className="stamp" src={asset(card.stampFile)} alt={card.stampAlt} />
+                  <span className={`stamp-pill is-${card.verdictTone}`}>{card.verdictLabel}</span>
                   <div className="meta">
                     <b>
                       TESTS:
@@ -194,7 +416,9 @@ export function MorningNewspaper({
                       {card.debtLabel}
                     </b>
                   </div>
-                  <p>{card.bodyText}</p>
+                  <p>
+                    <RedactedText text={card.isMerged ? card.bodyText : card.allegedCrime} />
+                  </p>
                   <div className="row">
                     {card.prUrl && (
                       <button
@@ -263,20 +487,25 @@ export function MorningNewspaper({
           )}
         </section>
 
-        <div className="bar" id="crew-log">
-          <h2>SATELLITE SIGN-OFF</h2>
+        <div className="bar" id="columnists">
+          <h2>SATELLITE SIGN-OFF (NEWSROOM COLUMNISTS)</h2>
           <span>✤ {model.activeCrewCount}/6 ACTIVE • CREW LOG ✤</span>
         </div>
         <section className="crew">
           {model.crewCards.map((c) => (
-            <article className="box" key={c.id}>
+            <article className="box" key={c.id} title={`Event: ${c.eventId}`}>
               <div className="who">
                 <img src={asset(c.portraitFile)} alt={c.name} />
                 <div>
                   <h4>{c.name.toUpperCase()}</h4>
                   <span>{c.role.toUpperCase()}</span>
                   <span>{c.eventCount} EVT</span>
-                  <p>{c.message}</p>
+                  <p>
+                    <em>“<RedactedText text={c.columnistQuip} />”</em>
+                  </p>
+                  <p>
+                    <RedactedText text={c.factualLine} />
+                  </p>
                 </div>
               </div>
               <footer>
@@ -289,7 +518,7 @@ export function MorningNewspaper({
 
         <footer className="end">
           <b>MORNING NEWSPAPER</b>
-          <span>✤ Satellite Sign-off Edition • Special Egghead Dispatch ✤</span>
+          <span>✤ {model.motto} • {model.priceLabel} ✤</span>
           <b>EGGHEAD CITY OFFICE</b>
         </footer>
         <div className="colophon">
