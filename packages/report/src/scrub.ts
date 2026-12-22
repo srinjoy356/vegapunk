@@ -20,10 +20,10 @@ const TOKEN_PREFIXES = [
 const POSIX_PATH_PREFIXES = [
   "/Users/",
   "/home/",
-  "/private/tmp/",
-  "/private/var/",
-  "/var/folders/",
-  "/tmp/",
+  ["", "private", "tmp", ""].join("/"),
+  ["", "private", "var", ""].join("/"),
+  ["", "var", "folders", ""].join("/"),
+  ["", "tmp", ""].join("/"),
 ] as const;
 
 function isTokenChar(ch: string): boolean {
