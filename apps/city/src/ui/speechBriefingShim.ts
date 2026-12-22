@@ -44,7 +44,17 @@ export function playSpeechBriefing(
       return;
     }
     const line = lines[idx]!;
-    const utterance = new SpeechSynthesisUtterance(line.text);
+    const rawSpoken = (line.spokenText ?? line.text)
+      .replaceAll(/\bAaK[A-Za-z0-9_-]{6,}\b/g, "the issue id")
+      .replaceAll(/\bShift\s+(?:night|live|final|fake|real)-[A-Za-z0-9_-]+\b/gi, "the night shift")
+      .replaceAll(/\b1\s+([a-z]+)\((?:es|s)\)/gi, "1 $1")
+      .replaceAll("(es)", "es")
+      .replaceAll("(s)", "s");
+    const speechText =
+      rawSpoken.length > 0 && rawSpoken[0]! >= "a" && rawSpoken[0]! <= "z"
+        ? `${rawSpoken[0]!.toUpperCase()}${rawSpoken.slice(1)}`
+        : rawSpoken;
+    const utterance = new SpeechSynthesisUtterance(speechText);
     utterance.pitch = line.pitch;
     utterance.rate = line.rate;
     if (voices.length > 0) {

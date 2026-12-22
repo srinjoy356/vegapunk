@@ -956,8 +956,9 @@ function App() {
             )}
           </main>
 
-          {/* Bottom Collapsible Ledger Replay & File Loader Dock */}
-          <div className="vp-dock">
+          {/* Bottom Collapsible Ledger Replay & File Loader Dock — Office View Only */}
+          {activeTab === "Office" && (
+            <div className="vp-dock" data-testid="ledger-replay-dock">
               {dockOpen ? (
                 <>
                   <div className="vp-toolbar-group">
@@ -1098,6 +1099,7 @@ function App() {
                 </div>
               )}
             </div>
+          )}
         </div>
       </div>
     </div>

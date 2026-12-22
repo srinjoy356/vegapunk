@@ -63,6 +63,7 @@ import {
 } from "@vegapunk/report";
 import { createShowcaseFakePorts } from "@vegapunk/testing";
 import { notifyDigestForShift, type DigestSendOutcome } from "./digest-mailer.js";
+import { renderMorningNewspaperSnapshot } from "./newspaper-snapshot.js";
 
 export function getArg(args: readonly string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
@@ -210,6 +211,9 @@ export interface SlackNotificationOutcome {
   channel?: string;
   ts?: string;
   attempts?: number;
+  fileUploaded?: boolean;
+  fileId?: string;
+  fileError?: string;
   error?: string;
 }
 
@@ -260,6 +264,7 @@ export async function notifySlackForShift(params: {
   fetchImpl?: SlackFetchLike;
   sleep?: (ms: number) => Promise<void>;
   maxRetryDelayMs?: number;
+  inlineNewspaperPng?: Buffer;
 }): Promise<SlackNotificationOutcome> {
   const env = params.env ?? process.env;
   try {
@@ -277,15 +282,19 @@ export async function notifySlackForShift(params: {
       fetchImpl: params.fetchImpl,
       sleep: params.sleep,
       maxRetryDelayMs: params.maxRetryDelayMs,
+      inlineNewspaperPng: params.inlineNewspaperPng,
     });
     console.error(
-      `[vegapunk slack] ${res.status} shift=${res.shiftId} channel=${res.channel} ts=${res.ts} attempts=${res.attempts}`
+      `[vegapunk slack] ${res.status} shift=${res.shiftId} channel=${res.channel} ts=${res.ts} attempts=${res.attempts}${res.fileUploaded !== undefined ? ` fileUploaded=${res.fileUploaded}` : ""}`
     );
     return {
       status: res.status,
       channel: res.channel,
       ts: res.ts,
       attempts: res.attempts,
+      ...(res.fileUploaded !== undefined ? { fileUploaded: res.fileUploaded } : {}),
+      ...(res.fileId ? { fileId: res.fileId } : {}),
+      ...(res.fileError ? { fileError: res.fileError } : {}),
     };
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err);
@@ -977,7 +986,25 @@ export async function runRealShiftCommand(
             extraLocalPaths: [repoRoot, repoDir, worktreesDir],
             extraSecrets: collectExtraSecrets(env),
           });
-          if (!args.includes("--no-slack")) {
+          const wantsSlack = !args.includes("--no-slack");
+          const wantsDigest = !args.includes("--no-digest-send");
+          const snapshot =
+            (wantsSlack || wantsDigest) &&
+            !args.includes("--no-digest-image") &&
+            !args.includes("--no-slack-image") &&
+            !process.env.VITEST
+              ? await renderMorningNewspaperSnapshot({
+                  shiftDir: summary.shiftDir,
+                  repoRoot,
+                  report: rep.report,
+                  sonarEvidence: rep.report.sonarEvidence,
+                  env,
+                }).catch(() => null)
+              : null;
+          if (snapshot) {
+            generatedReports.push(snapshot.htmlPath, snapshot.pngPath);
+          }
+          if (wantsSlack) {
             slackDelivery = await notifySlackForShift({
               report: rep.report,
               shiftDir: summary.shiftDir,
@@ -985,14 +1012,16 @@ export async function runRealShiftCommand(
               reportUrl,
               force: args.includes("--force-slack"),
               fetchImpl: overrides.slackFetch,
+              inlineNewspaperPng: snapshot?.pngBuffer,
             });
           }
-          if (!args.includes("--no-digest-send")) {
+          if (wantsDigest) {
             await notifyDigestForShift({
               report: rep.report,
               shiftDir: summary.shiftDir,
               env,
               force: args.includes("--force-digest"),
+              inlineNewspaperPng: snapshot?.pngBuffer,
             });
           }
           return {
@@ -1200,39 +1229,75 @@ export async function runReportCommand(
   }
   const beforeArg = getArg(args, "--before");
   const afterArg = getArg(args, "--after");
+  const defaultBefore = join(shiftDir, "sonar-before.json");
+  const defaultAfter = join(shiftDir, "sonar-after.json");
+  const resolvedBefore = beforeArg
+    ? resolve(repoRoot, beforeArg)
+    : existsSync(defaultBefore)
+      ? defaultBefore
+      : undefined;
+  const resolvedAfter = afterArg
+    ? resolve(repoRoot, afterArg)
+    : existsSync(defaultAfter)
+      ? defaultAfter
+      : undefined;
   const rep = await writeMorningReportFiles(shiftDir, {
-    ...(beforeArg ? { beforePath: resolve(repoRoot, beforeArg) } : {}),
-    ...(afterArg ? { afterPath: resolve(repoRoot, afterArg) } : {}),
-    withOmegaNotes: args.includes("--llm"),
+    ...(resolvedBefore ? { beforePath: resolvedBefore } : {}),
+    ...(resolvedAfter ? { afterPath: resolvedAfter } : {}),
+    withOmegaNotes: args.includes("--llm") || args.includes("--llm-report"),
   });
 
-  let slackDelivery: SlackNotificationOutcome | undefined;
   const shouldNotifySlack =
     !args.includes("--no-slack") &&
     (args.includes("--slack") ||
       Boolean(options.fetchImpl) ||
       !rep.report.summary.hasSynthetic);
+  const shouldNotifyDigest =
+    !args.includes("--no-digest-send") &&
+    (args.includes("--digest-send") || !rep.report.summary.hasSynthetic);
+
+  const activeEnv = options.env ?? process.env;
+  const shouldRenderPng =
+    (shouldNotifySlack || shouldNotifyDigest) &&
+    !options.fetchImpl &&
+    !args.includes("--no-slack-image") &&
+    !args.includes("--no-digest-image") &&
+    !activeEnv.VITEST &&
+    !process.env.VITEST;
+  const snapshot = shouldRenderPng
+    ? await renderMorningNewspaperSnapshot({
+        shiftDir,
+        repoRoot,
+        report: rep.report,
+        sonarEvidence: rep.report.sonarEvidence,
+        env: activeEnv,
+      }).catch(() => null)
+    : null;
+  if (snapshot) {
+    rep.reportPaths.push(snapshot.htmlPath, snapshot.pngPath);
+  }
+
+  let slackDelivery: SlackNotificationOutcome | undefined;
   if (shouldNotifySlack) {
     slackDelivery = await notifySlackForShift({
       report: rep.report,
       shiftDir,
-      env: options.env ?? process.env,
+      env: activeEnv,
       reportUrl: getArg(args, "--report-url") ?? options.reportUrl,
       force: args.includes("--force-slack"),
       fetchImpl: options.fetchImpl,
+      inlineNewspaperPng: snapshot?.pngBuffer,
     });
   }
 
   let digestDelivery: DigestSendOutcome | undefined;
-  const shouldNotifyDigest =
-    !args.includes("--no-digest-send") &&
-    (args.includes("--digest-send") || !rep.report.summary.hasSynthetic);
   if (shouldNotifyDigest) {
     digestDelivery = await notifyDigestForShift({
       report: rep.report,
       shiftDir,
-      env: options.env ?? process.env,
+      env: activeEnv,
       force: args.includes("--force-digest"),
+      inlineNewspaperPng: snapshot?.pngBuffer,
     });
   }
 
@@ -1275,19 +1340,51 @@ export async function runDigestCommand(
   }
   const beforeArg = getArg(args, "--before");
   const afterArg = getArg(args, "--after");
+  const defaultBefore = join(shiftDir, "sonar-before.json");
+  const defaultAfter = join(shiftDir, "sonar-after.json");
+  const resolvedBefore = beforeArg
+    ? resolve(repoRoot, beforeArg)
+    : existsSync(defaultBefore)
+      ? defaultBefore
+      : undefined;
+  const resolvedAfter = afterArg
+    ? resolve(repoRoot, afterArg)
+    : existsSync(defaultAfter)
+      ? defaultAfter
+      : undefined;
   const rep = await writeMorningReportFiles(shiftDir, {
-    ...(beforeArg ? { beforePath: resolve(repoRoot, beforeArg) } : {}),
-    ...(afterArg ? { afterPath: resolve(repoRoot, afterArg) } : {}),
+    ...(resolvedBefore ? { beforePath: resolvedBefore } : {}),
+    ...(resolvedAfter ? { afterPath: resolvedAfter } : {}),
   });
   let digestDelivery: DigestSendOutcome | undefined;
   if (!args.includes("--no-digest-send")) {
+    const activeEnv = options.env ?? process.env;
+    const shouldRenderImage =
+      !args.includes("--no-digest-image") &&
+      !options.sendImpl &&
+      options.allowStartTls !== false &&
+      !activeEnv.VITEST &&
+      !process.env.VITEST;
+    const snapshot = shouldRenderImage
+      ? await renderMorningNewspaperSnapshot({
+          shiftDir,
+          repoRoot,
+          report: rep.report,
+          sonarEvidence: rep.report.sonarEvidence,
+          env: activeEnv,
+        }).catch(() => null)
+      : null;
+    if (snapshot) {
+      rep.reportPaths.push(snapshot.htmlPath, snapshot.pngPath);
+    }
     digestDelivery = await notifyDigestForShift({
       report: rep.report,
       shiftDir,
-      env: options.env ?? process.env,
+      env: activeEnv,
       force: args.includes("--force-digest"),
       allowStartTls: options.allowStartTls,
       sendImpl: options.sendImpl,
+      inlineNewspaperPng: snapshot?.pngBuffer,
     });
   }
   console.log(

@@ -9,6 +9,8 @@ import { FakePortInRealShiftError } from "@vegapunk/contract";
 import { runWithWatchdog } from "@vegapunk/core";
 import { readLedger } from "@vegapunk/ledger";
 import { createFakePorts } from "@vegapunk/testing";
+import { buildDigestMimePayload, parseSmtpUrl } from "./digest-mailer.js";
+import { loadLocalNewspaperAssetsFromDisk } from "./newspaper-snapshot.js";
 import {
   applyShiftProviderOverrides,
   ensureTargetRepoClone,
@@ -1270,5 +1272,34 @@ describe("scripts/vegapunk CLI", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("embeds inline WebUI newspaper PNG in multipart/related MIME payload and loads disk assets", () => {
+    const parsedGmail = parseSmtpUrl("smtps://u@gmail.com:abcd efgh ijkl mnop@smtp.gmail.com:465");
+    expect(parsedGmail.password).toBe("abcdefghijklmnop");
+
+    const assets = loadLocalNewspaperAssetsFromDisk(REPO_ROOT);
+    expect(assets["masthead.png"]).toMatch(/^data:image\/png;base64,/);
+    expect(assets["./assets/office/office_full_map.png"]).toMatch(/^data:image\/png;base64,/);
+
+    const pngBytes = Buffer.from("fake-png-bytes", "utf8");
+    const mime = buildDigestMimePayload({
+      from: "sender@example.com",
+      to: ["rcpt@example.com"],
+      subject: "Morning Newspaper",
+      text: "Summary text",
+      html: "<html><body><p>Summary</p></body></html>",
+      boundary: "test-bnd",
+      inlineImage: {
+        cid: "morning-newspaper@vegapunk",
+        filename: "morning-newspaper-s1.png",
+        data: pngBytes,
+      },
+    });
+    expect(mime).toContain('Content-Type: multipart/related; boundary="test-bnd-rel"');
+    expect(mime).toContain('Content-Type: multipart/alternative; boundary="test-bnd-alt"');
+    expect(mime).toContain('src="cid:morning-newspaper@vegapunk"');
+    expect(mime).toContain("Content-ID: <morning-newspaper@vegapunk>");
+    expect(mime).toContain(pngBytes.toString("base64"));
   });
 });

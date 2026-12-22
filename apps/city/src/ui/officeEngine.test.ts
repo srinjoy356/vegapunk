@@ -211,4 +211,20 @@ describe("city: Team Brief v3 agent movement & event projection", () => {
     expect(retargeted.some((l) => samePt(l.to, NODES.c_bot_c!))).toBe(true);
     expect(retargeted.some((l) => samePt(l.to, loungeDoorPt))).toBe(true);
   });
+
+  it("centers room issue drones in a non-overlapping vertical slot column even on long shifts", () => {
+    const events: LedgerEvent[] = Array.from({ length: 8 }, (_, idx) => ({
+      seq: idx + 1,
+      ts: `2026-12-21T00:00:0${idx}Z`,
+      type: "step_started",
+      step: "record",
+      issue: `AaKUUrLongIssueKey_${idx}`,
+    }));
+    const snap = deriveCitySnapshot({ events, hooks: defaultHooks, nightMode: true });
+    expect(snap.drones).toHaveLength(8);
+    const xs = new Set(snap.drones.map((d) => d.pos.x));
+    expect(xs.size).toBe(1);
+    const ys = snap.drones.map((d) => d.pos.y);
+    expect(Math.max(...ys)).toBeLessThan(100);
+  });
 });

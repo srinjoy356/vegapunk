@@ -21,6 +21,7 @@ export interface VoiceScriptLine {
   pitch: number;
   rate: number;
   text: string;
+  spokenText: string;
   sourceEventIds: string[];
   durationSecondsEst: number;
 }
@@ -51,6 +52,32 @@ function estimateSpokenSeconds(text: string, rate: number): number {
     .filter((w) => w.length > 0).length;
   const wordsPerSecond = 2.6 * Math.max(0.7, rate);
   return Math.max(2, Math.round(words / wordsPerSecond));
+}
+
+function escapeRegExp(value: string): string {
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Normalizes opaque Sonar issue keys and date-stamped shift IDs into natural
+ * spoken phrases so Web Speech TTS never spells out raw IDs character by character.
+ */
+export function normalizeVoiceSpokenText(text: string, shiftId?: string): string {
+  let out = text;
+  if (shiftId?.trim()) {
+    const escapedShift = escapeRegExp(shiftId.trim());
+    out = out.replace(new RegExp(`\\bShift\\s+${escapedShift}\\b`, "gi"), "the night shift");
+    out = out.replace(new RegExp(`\\b${escapedShift}\\b`, "g"), "the night shift");
+  }
+  out = out.replaceAll(/\bShift\s+(?:night|live|final|fake|real)-[A-Za-z0-9_-]+\b/gi, "the night shift");
+  out = out.replaceAll(/\bAaK[A-Za-z0-9_-]{6,}\b/g, "the issue id");
+  out = out.replaceAll(/\bVP-\d+\b/g, "the issue id");
+  out = out.replaceAll(/\b1\s+([a-z]+)\((?:es|s)\)/gi, "1 $1");
+  out = out.replaceAll("(es)", "es").replaceAll("(s)", "s");
+  if (out.length > 0 && out[0]! >= "a" && out[0]! <= "z") {
+    out = `${out[0]!.toUpperCase()}${out.slice(1)}`;
+  }
+  return trimToSingleLine(out, 220);
 }
 
 function pickFallbackEventIds(data: ReportData): string[] {
@@ -86,6 +113,7 @@ function buildShakaLine(data: ReportData): VoiceScriptLine {
     ];
   }
   const text = trimToSingleLine(scrubReportText(pickTemplate(data.shiftId, "voice-shaka", pool)), 200);
+  const spokenText = normalizeVoiceSpokenText(text, data.shiftId);
   const ids = [
     ...data.milestoneEventIds.shiftStarted.slice(0, 1),
     ...data.milestoneEventIds.batchSelected.slice(0, 1),
@@ -95,8 +123,9 @@ function buildShakaLine(data: ReportData): VoiceScriptLine {
   return {
     ...profile,
     text,
+    spokenText,
     sourceEventIds: ids.length > 0 ? ids : pickFallbackEventIds(data),
-    durationSecondsEst: estimateSpokenSeconds(text, profile.rate),
+    durationSecondsEst: estimateSpokenSeconds(spokenText, profile.rate),
   };
 }
 
@@ -123,6 +152,7 @@ function buildEdisonLine(data: ReportData): VoiceScriptLine {
     ];
   }
   const text = trimToSingleLine(scrubReportText(pickTemplate(data.shiftId, "voice-edison", pool)), 190);
+  const spokenText = normalizeVoiceSpokenText(text, data.shiftId);
   const ids = [
     ...(biggest?.sourceEventIds.slice(0, 2) ?? []),
     ...(bestCatch?.sourceEventIds.slice(0, 1) ?? []),
@@ -131,8 +161,9 @@ function buildEdisonLine(data: ReportData): VoiceScriptLine {
   return {
     ...profile,
     text,
+    spokenText,
     sourceEventIds: ids.length > 0 ? [...new Set(ids)] : pickFallbackEventIds(data),
-    durationSecondsEst: estimateSpokenSeconds(text, profile.rate),
+    durationSecondsEst: estimateSpokenSeconds(spokenText, profile.rate),
   };
 }
 
@@ -157,6 +188,7 @@ function buildPythagorasLine(data: ReportData): VoiceScriptLine {
     ];
   }
   const text = trimToSingleLine(scrubReportText(pickTemplate(data.shiftId, "voice-pyth", pool)), 200);
+  const spokenText = normalizeVoiceSpokenText(text, data.shiftId);
   const ids = [
     ...(data.rejectedIssues[0]?.sourceEventIds.slice(-2) ?? []),
     ...(data.mergedIssues[0]?.sourceEventIds.slice(-1) ?? []),
@@ -165,8 +197,9 @@ function buildPythagorasLine(data: ReportData): VoiceScriptLine {
   return {
     ...profile,
     text,
+    spokenText,
     sourceEventIds: ids.length > 0 ? [...new Set(ids)] : pickFallbackEventIds(data),
-    durationSecondsEst: estimateSpokenSeconds(text, profile.rate),
+    durationSecondsEst: estimateSpokenSeconds(spokenText, profile.rate),
   };
 }
 
@@ -187,6 +220,7 @@ function buildLilithLine(data: ReportData): VoiceScriptLine {
     ];
   }
   const text = trimToSingleLine(scrubReportText(pickTemplate(data.shiftId, "voice-lilith", pool)), 190);
+  const spokenText = normalizeVoiceSpokenText(text, data.shiftId);
   const ids = [
     ...(data.needsYou.slice(0, 2).flatMap((n) => n.sourceEventIds.slice(-1))),
     ...(data.awards.lilithTopComplaint?.sourceEventIds.slice(0, 1) ?? []),
@@ -195,8 +229,9 @@ function buildLilithLine(data: ReportData): VoiceScriptLine {
   return {
     ...profile,
     text,
+    spokenText,
     sourceEventIds: ids.length > 0 ? [...new Set(ids)] : pickFallbackEventIds(data),
-    durationSecondsEst: estimateSpokenSeconds(text, profile.rate),
+    durationSecondsEst: estimateSpokenSeconds(spokenText, profile.rate),
   };
 }
 
@@ -209,6 +244,7 @@ function buildYorkLine(data: ReportData): VoiceScriptLine {
     `Ledger closed at $${cost} total spend (${perMerge}) with ${data.crashAndRetry.retriesAfterCrash} post-crash step retries.`,
   ];
   const text = trimToSingleLine(scrubReportText(pickTemplate(data.shiftId, "voice-york", pool)), 190);
+  const spokenText = normalizeVoiceSpokenText(text, data.shiftId);
   const ids = [
     ...data.milestoneEventIds.budgetUpdate.slice(-2),
     ...data.milestoneEventIds.reportWritten.slice(-1),
@@ -217,8 +253,9 @@ function buildYorkLine(data: ReportData): VoiceScriptLine {
   return {
     ...profile,
     text,
+    spokenText,
     sourceEventIds: ids.length > 0 ? [...new Set(ids)] : pickFallbackEventIds(data),
-    durationSecondsEst: estimateSpokenSeconds(text, profile.rate),
+    durationSecondsEst: estimateSpokenSeconds(spokenText, profile.rate),
   };
 }
 
@@ -244,6 +281,7 @@ function buildAtlasLine(data: ReportData): VoiceScriptLine {
     ];
   }
   const text = trimToSingleLine(scrubReportText(pickTemplate(data.shiftId, "voice-atlas", pool)), 200);
+  const spokenText = normalizeVoiceSpokenText(text, data.shiftId);
   const ids = [
     ...data.milestoneEventIds.rollback.slice(0, 2),
     ...data.milestoneEventIds.patrolTick.slice(-1),
@@ -253,8 +291,9 @@ function buildAtlasLine(data: ReportData): VoiceScriptLine {
   return {
     ...profile,
     text,
+    spokenText,
     sourceEventIds: ids.length > 0 ? [...new Set(ids)] : pickFallbackEventIds(data),
-    durationSecondsEst: estimateSpokenSeconds(text, profile.rate),
+    durationSecondsEst: estimateSpokenSeconds(spokenText, profile.rate),
   };
 }
 

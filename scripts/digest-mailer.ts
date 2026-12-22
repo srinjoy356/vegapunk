@@ -97,7 +97,14 @@ export function parseSmtpUrl(rawUrl: string): ParsedSmtpUrl {
     throw new Error("Invalid SMTP port");
   }
   const username = parsed.username ? decodeURIComponent(parsed.username) : undefined;
-  const password = parsed.password ? decodeURIComponent(parsed.password) : undefined;
+  let password = parsed.password ? decodeURIComponent(parsed.password) : undefined;
+  if (
+    host.toLowerCase().endsWith("gmail.com") &&
+    password &&
+    /^[a-z]{4}(?: [a-z]{4}){3}$/i.test(password.trim())
+  ) {
+    password = password.replaceAll(" ", "");
+  }
   return { secure, host, port: parsedPort, username, password };
 }
 
@@ -109,6 +116,45 @@ function dotStuffMime(raw: string): string {
     .join("\r\n");
 }
 
+export interface DigestInlineImage {
+  cid: string;
+  filename: string;
+  data: Buffer;
+  mimeType?: string;
+}
+
+function wrapBase64Lines(buf: Buffer): string {
+  const b64 = buf.toString("base64");
+  const lines: string[] = [];
+  for (let i = 0; i < b64.length; i += 76) {
+    lines.push(b64.slice(i, i + 76));
+  }
+  return lines.join("\n");
+}
+
+function injectInlineNewspaperSection(html: string, cid: string): string {
+  const block = [
+    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#d9cfb8;padding:0 16px 24px;">`,
+    `<tr><td align="center">`,
+    `<table role="presentation" width="960" cellspacing="0" cellpadding="0" style="width:100%;max-width:960px;background:#f6efdc;border:3px double #4a3520;">`,
+    `<tr><td style="padding:14px 18px;border-bottom:2px solid #4a3520;font-family:Georgia,serif;">`,
+    `<div style="font-size:16px;font-weight:900;letter-spacing:0.06em;color:#24190f;text-transform:uppercase;">Full WebUI Morning Newspaper Edition</div>`,
+    `<div style="font-size:12px;color:#4a3520;margin-top:3px;">Complete broadsheet rendered straight from Egghead City WebUI (Stats, Corrections, Bouncer Funnel, Thermal Receipt, CCTV Frames, Wanted, Lineup, Columnists, Voice Briefing &amp; Sunday Comic).</div>`,
+    `</td></tr>`,
+    `<tr><td style="padding:14px;background:#d9cfb8;" align="center">`,
+    `<img src="cid:${cid}" alt="Vegapunk Morning Newspaper (Full WebUI Snapshot)" style="display:block;width:100%;max-width:930px;height:auto;border:2px solid #4a3520;" />`,
+    `</td></tr>`,
+    `</table>`,
+    `</td></tr></table>`,
+  ].join("");
+
+  const bodyEndIdx = html.lastIndexOf("</body>");
+  if (bodyEndIdx !== -1) {
+    return `${html.slice(0, bodyEndIdx)}${block}${html.slice(bodyEndIdx)}`;
+  }
+  return `${html}\n${block}`;
+}
+
 export function buildDigestMimePayload(params: {
   from: string;
   to: readonly string[];
@@ -116,32 +162,77 @@ export function buildDigestMimePayload(params: {
   text: string;
   html: string;
   boundary?: string;
+  inlineImage?: DigestInlineImage;
 }): string {
   const boundary = params.boundary ?? `vegapunk-digest-${Date.now()}`;
   const from = sanitizeHeaderValue(params.from);
   const toHeader = params.to.map(sanitizeHeaderValue).join(", ");
   const subject = sanitizeHeaderValue(params.subject);
 
+  if (!params.inlineImage) {
+    const raw = [
+      `From: Vegapunk Night Shift <${from}>`,
+      `To: ${toHeader}`,
+      `Subject: ${subject}`,
+      `MIME-Version: 1.0`,
+      `Content-Type: multipart/alternative; boundary="${boundary}"`,
+      ``,
+      `--${boundary}`,
+      `Content-Type: text/plain; charset=utf-8`,
+      `Content-Transfer-Encoding: 8bit`,
+      ``,
+      params.text.trimEnd(),
+      ``,
+      `--${boundary}`,
+      `Content-Type: text/html; charset=utf-8`,
+      `Content-Transfer-Encoding: 8bit`,
+      ``,
+      params.html.trimEnd(),
+      ``,
+      `--${boundary}--`,
+    ].join("\n");
+    return `${dotStuffMime(raw)}\r\n.`;
+  }
+
+  const relatedBoundary = `${boundary}-rel`;
+  const altBoundary = `${boundary}-alt`;
+  const htmlWithImg = injectInlineNewspaperSection(params.html, params.inlineImage.cid);
+  const mimeType = params.inlineImage.mimeType ?? "image/png";
+  const filename = sanitizeHeaderValue(params.inlineImage.filename);
+
   const raw = [
     `From: Vegapunk Night Shift <${from}>`,
     `To: ${toHeader}`,
     `Subject: ${subject}`,
     `MIME-Version: 1.0`,
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    `Content-Type: multipart/related; boundary="${relatedBoundary}"`,
     ``,
-    `--${boundary}`,
+    `--${relatedBoundary}`,
+    `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+    ``,
+    `--${altBoundary}`,
     `Content-Type: text/plain; charset=utf-8`,
     `Content-Transfer-Encoding: 8bit`,
     ``,
     params.text.trimEnd(),
     ``,
-    `--${boundary}`,
+    `--${altBoundary}`,
     `Content-Type: text/html; charset=utf-8`,
     `Content-Transfer-Encoding: 8bit`,
     ``,
-    params.html.trimEnd(),
+    htmlWithImg.trimEnd(),
     ``,
-    `--${boundary}--`,
+    `--${altBoundary}--`,
+    ``,
+    `--${relatedBoundary}`,
+    `Content-Type: ${mimeType}; name="${filename}"`,
+    `Content-Transfer-Encoding: base64`,
+    `Content-ID: <${params.inlineImage.cid}>`,
+    `Content-Disposition: inline; filename="${filename}"`,
+    ``,
+    wrapBase64Lines(params.inlineImage.data),
+    ``,
+    `--${relatedBoundary}--`,
   ].join("\n");
 
   return `${dotStuffMime(raw)}\r\n.`;
@@ -259,6 +350,7 @@ async function sendOverSocket(params: {
   html: string;
   timeoutMs: number;
   allowStartTls?: boolean;
+  inlineImage?: DigestInlineImage;
 }): Promise<void> {
   const { smtp, timeoutMs } = params;
   const socket: Duplex = smtp.secure
@@ -314,8 +406,15 @@ async function sendOverSocket(params: {
       subject: params.subject,
       text: params.text,
       html: params.html,
+      inlineImage: params.inlineImage,
     });
-    await expectSmtpCode(activeSocket, reader, mime, [250], timeoutMs);
+    await expectSmtpCode(
+      activeSocket,
+      reader,
+      mime,
+      [250],
+      params.inlineImage ? Math.max(timeoutMs, 45_000) : timeoutMs
+    );
 
     try {
       activeSocket.write("QUIT\r\n");
@@ -350,6 +449,7 @@ export async function notifyDigestForShift(params: {
   force?: boolean;
   timeoutMs?: number;
   allowStartTls?: boolean;
+  inlineNewspaperPng?: Buffer;
   sendImpl?: (opts: {
     smtpUrl: string;
     from: string;
@@ -357,6 +457,7 @@ export async function notifyDigestForShift(params: {
     subject: string;
     text: string;
     html: string;
+    inlineImage?: DigestInlineImage;
   }) => Promise<void>;
 }): Promise<DigestSendOutcome> {
   const env = params.env ?? process.env;
@@ -376,6 +477,14 @@ export async function notifyDigestForShift(params: {
     const subject = params.report.digestSubject ?? `Vegapunk Morning Digest: ${shiftId}`;
     const html = params.report.digestHtml ?? params.report.html;
     const text = params.report.digestText ?? params.report.markdown;
+    const inlineImage: DigestInlineImage | undefined = params.inlineNewspaperPng
+      ? {
+          cid: "morning-newspaper@vegapunk",
+          filename: `morning-newspaper-${shiftId}.png`,
+          data: params.inlineNewspaperPng,
+          mimeType: "image/png",
+        }
+      : undefined;
 
     if (params.sendImpl) {
       await params.sendImpl({
@@ -385,6 +494,7 @@ export async function notifyDigestForShift(params: {
         subject,
         text,
         html,
+        inlineImage,
       });
     } else {
       const smtp = parseSmtpUrl(config.smtpUrl);
@@ -397,6 +507,7 @@ export async function notifyDigestForShift(params: {
         html,
         timeoutMs: params.timeoutMs ?? 15_000,
         allowStartTls: params.allowStartTls,
+        inlineImage,
       });
     }
 
