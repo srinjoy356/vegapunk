@@ -95,6 +95,14 @@ export const MORNING_NEWSPAPER_CSS = `@import url('https://fonts.googleapis.com/
 .mnp .end span{font-size:19px;text-transform:none}
 .mnp .empty-note{grid-column:1 / -1;border:2px dashed #5a4e3c;padding:12px;text-align:center;font-style:italic}
 .mnp .err-note{color:#7f1d1d;font-size:11px;font-weight:700;margin-top:4px}
+.mnp .mnp-comic-wrap{margin:14px 0}
+.mnp .mnp-comic-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.mnp .mnp-comic-meta{font:700 11px 'Roboto Condensed',sans-serif;letter-spacing:.06em;text-transform:uppercase}
+.mnp .mnp-comic-frame{border:3px double #4a3520;background:#e8dcbd;padding:4px}
+.mnp .mnp-comic-img{display:block;width:100%;height:auto}
+.mnp .mnp-comic-mobile{display:none}
+@media (max-width:680px){.mnp .mnp-comic-desktop{display:none}.mnp .mnp-comic-mobile{display:block}}
+.mnp .mnp-comic-sources{margin-top:6px;font:10.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:#4a3520;overflow-wrap:anywhere}
 .mnp .edition-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;font:700 11px 'Roboto Condensed',sans-serif;letter-spacing:.08em;text-transform:uppercase}
 .mnp .summary5{border:2px solid #4a3520;background:rgba(255,250,238,.52);padding:10px 14px;margin:10px 0 14px}
 .mnp .summary5-hdr{font:700 12px 'Roboto Condensed',sans-serif;letter-spacing:.08em;margin-bottom:6px;border-bottom:1px solid #4a352066;padding-bottom:3px;text-transform:uppercase}

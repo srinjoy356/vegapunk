@@ -1,9 +1,12 @@
 import { useState, type CSSProperties } from "react";
+import type { ReportData } from "@vegapunk/report";
+import { ComicStrip } from "./ComicStrip.js";
 import { splitRedactedSegments, type MorningNewspaperViewModel } from "./morningNewspaperModel.js";
 import { MORNING_NEWSPAPER_CSS } from "./morningNewspaperStyles.js";
 
 export interface MorningNewspaperProps {
   model: MorningNewspaperViewModel;
+  reportData?: ReportData;
   asset?: (file: string) => string;
   copied?: boolean;
   initialNightEdition?: boolean;
@@ -47,6 +50,7 @@ function RedactedText({ text }: { text: string }) {
 /** Renders the deadpan Egghead Morning Newspaper broadsheet driven strictly by ledger & Sonar data. */
 export function MorningNewspaper({
   model,
+  reportData,
   asset = DEFAULT_ASSET,
   copied = false,
   initialNightEdition = false,
@@ -121,7 +125,7 @@ export function MorningNewspaper({
             <b>{model.dispatchLabel}</b>
           </div>
           <nav>
-            {["Summary", "Corrections", "Bouncer", "Wanted", "Lineup", "Failures", "Columnists"].map(
+            {["Summary", "Comic", "Corrections", "Bouncer", "Wanted", "Lineup", "Failures", "Columnists"].map(
               (label) => (
                 <a key={label} href={`#${label.toLowerCase()}`}>
                   {label.toUpperCase()}
@@ -515,6 +519,8 @@ export function MorningNewspaper({
             </article>
           ))}
         </section>
+
+        {reportData && <ComicStrip reportData={reportData} />}
 
         <footer className="end">
           <b>MORNING NEWSPAPER</b>

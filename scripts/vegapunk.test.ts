@@ -93,14 +93,15 @@ describe("scripts/vegapunk CLI", () => {
     expect(existsSync(join(outDir, "report.md"))).toBe(true);
     expect(existsSync(join(outDir, "report.html"))).toBe(true);
     expect(existsSync(join(outDir, "discord.txt"))).toBe(true);
+    expect(existsSync(join(outDir, "comic.svg"))).toBe(true);
 
     const reportMd = readFileSync(join(outDir, "report.md"), "utf8");
     expect(reportMd).toContain("cli-test");
     const events = readLedger(join(outDir, "ledger.jsonl"));
     const reportEv = events.find((e) => e.type === "report_written");
-    expect((reportEv?.data?.reportHashes as Record<string, unknown> | undefined)?.markdownSha256).toMatch(
-      /^[a-f0-9]{64}$/
-    );
+    const hashes = reportEv?.data?.reportHashes as Record<string, unknown> | undefined;
+    expect(hashes?.markdownSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(hashes?.comicSha256).toMatch(/^[a-f0-9]{64}$/);
 
     const codeReport = await runCli(
       ["report", "--shift-id", "cli-test", "--out", outDir],

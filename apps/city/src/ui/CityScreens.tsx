@@ -688,6 +688,7 @@ export function ReportScreen({
       <PythagorasDeliveryStage shiftId={s.shiftId} initialPhase={initialDeliveryPhase}>
         <MorningNewspaper
           model={newspaperModel}
+          reportData={report.reportData}
           copied={copied}
           onCopyDiscord={() => void handleCopyDiscord()}
           onExportMd={() =>
