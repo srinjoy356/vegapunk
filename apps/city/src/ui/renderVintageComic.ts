@@ -67,7 +67,7 @@ function panel(i: number, copy: VintagePanelCopy, all: VintagePanelCopy[], night
     const merged = /(\d{1,6})\s{0,4}MERGED/i.exec(copy.caption)?.[1];
     const tried = /(\d{1,6})\s{0,4}CANDIDATES/i.exec(all[0]?.caption ?? "")?.[1];
     const label = merged ? `${merged}${tried ? `/${tried}` : ""} MERGED` : "EXTRA";
-    props = `<g transform="rotate(-2.8 195 171)"><rect x="145" y="160" width="100" height="23" rx="1" fill="#ebe1c5"/>${textBlock(label, [145, 160, 100, 23], 10.5, "#1d150d")}</g>`;
+    props = `<g transform="rotate(-4.5 198 178.5)"><rect x="151" y="170" width="94" height="17" rx="1" fill="#eae0c6"/>${textBlock(label, [151, 170, 94, 17], 10.5, "#1d150d")}</g>`;
   }
   const capFill = night ? "#151e30" : "#f6eed6";
   const capStroke = night ? "#94a3b8" : "#1d150d";
