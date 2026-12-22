@@ -403,7 +403,11 @@ function buildNightShiftAwards(
 
   const scopeCatch = events.find((ev) => {
     const gate = ev.data?.gate as Record<string, unknown> | undefined;
-    return ev.type === "gate_result" && gate?.gateId === "scope_ok" && gate?.status === "FAIL";
+    return (
+      ev.type === "gate_result" &&
+      gate?.gateId === "scope_ok" &&
+      String(gate?.status ?? "").toUpperCase() === "FAIL"
+    );
   });
   if (scopeCatch) {
     const gate = scopeCatch.data?.gate as Record<string, unknown>;
@@ -417,17 +421,22 @@ function buildNightShiftAwards(
   }
 
   const humanEvents = events.filter((ev) => ev.type === "queued_for_human");
-  const spanCount = humanEvents.filter((ev) =>
-    ev.message.toLowerCase().includes("span") || ev.message.toLowerCase().includes("keyboard")
+  const humanByKey = new Map<string, ContractLedgerEvent>();
+  for (const ev of humanEvents) {
+    humanByKey.set(ev.issueKey ?? ev.id, ev);
+  }
+  const uniqueHumanEvents = [...humanByKey.values()];
+  const spanCount = uniqueHumanEvents.filter(
+    (ev) => ev.message.toLowerCase().includes("span") || ev.message.toLowerCase().includes("keyboard")
   ).length;
-  if (humanEvents.length > 0) {
+  if (uniqueHumanEvents.length > 0) {
     awards.push({
       title: "Award: Lilith's Accessibility Beat",
       text:
         spanCount > 0
-          ? `Asked about missing keyboard / span semantics on ${spanCount} of ${humanEvents.length} queued PR(s).`
-          : `Queued ${humanEvents.length} PR(s) for human review before touching main.`,
-      eventId: humanEvents[0]!.id,
+          ? `Asked about missing keyboard / span semantics on ${spanCount} of ${uniqueHumanEvents.length} queued PR(s).`
+          : `Queued ${uniqueHumanEvents.length} PR(s) for human review before touching main.`,
+      eventId: uniqueHumanEvents[0]!.id,
       badgeText: "NEEDS A HUMAN",
       badgeTone: "human",
     });
@@ -453,7 +462,7 @@ function selectColumnistQuip(agent: AgentId, s: MorningReportSummary): string {
 
 function didIssuePassGate(row: MorningReportSummary["issues"][number], gateId: string): boolean {
   const outcome = (row.gateOutcomes ?? []).find((g) => g.gateId === gateId);
-  return outcome?.status === "PASS";
+  return String(outcome?.status ?? "").toUpperCase() === "PASS";
 }
 
 function buildBouncerFunnel(
