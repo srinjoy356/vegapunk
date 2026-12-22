@@ -560,7 +560,75 @@ describe("city: extracted screen views", () => {
     expect(dedupVm.thermalReceipt.items[0]?.amount).toBe("$0.09");
     expect(dedupVm.thermalReceipt.totalUsd).toBe("$0.09");
     expect(dedupVm.dispatchLabel).toBe("LEDGER-PROVENANCED DISPATCH");
+    expect(dedupVm.shiftTimeLabel).toBe("00:10:00 – 00:11:02 (LIVE)");
     expect(dedupVm.bouncerFunnel.find((s) => s.label === "Merged Inside")?.count).toBe(1);
+
+    const endedWindowEvents = [
+      {
+        v: 1 as const,
+        id: "win:shift:start:1",
+        seq: 1,
+        ts: "2026-12-21T05:55:22+05:30",
+        shiftId: "win-shift",
+        agent: "system" as const,
+        type: "shift_started" as const,
+        message: "Shift started",
+      },
+      {
+        v: 1 as const,
+        id: "win:shift:end:2",
+        seq: 2,
+        ts: "2026-12-21T19:32:53+05:30",
+        shiftId: "win-shift",
+        agent: "system" as const,
+        type: "shift_ended" as const,
+        message: "Shift ended",
+      },
+    ];
+    const endedReport = generateMorningReport(endedWindowEvents);
+    const endedVm = buildMorningNewspaperViewModel({
+      report: endedReport,
+      satellites: [],
+      sonarEvidence: null,
+      events: endedWindowEvents,
+    });
+    expect(endedVm.shiftTimeLabel).toBe("05:55:22 – 19:32:53");
+    const endedHtml = buildMorningNewspaperHtml(endedVm, (f) => `./newspaper/${f}`, {
+      reportData: endedReport.reportData,
+    });
+    expect(endedHtml).toContain("05:55:22 – 19:32:53");
+    const endedMd = buildMorningNewspaperMarkdown(endedVm, endedReport);
+    expect(endedMd).toContain("05:55:22 – 19:32:53");
+
+    const overnightVm = buildMorningNewspaperViewModel({
+      report: generateMorningReport([
+        {
+          v: 1 as const,
+          id: "ov:start:1",
+          seq: 1,
+          ts: "2026-12-22T23:45:00+05:30",
+          shiftId: "ov-shift",
+          agent: "system" as const,
+          type: "shift_started" as const,
+          message: "Shift started",
+        },
+        {
+          v: 1 as const,
+          id: "ov:end:2",
+          seq: 2,
+          ts: "2026-12-23T06:15:10+05:30",
+          shiftId: "ov-shift",
+          agent: "system" as const,
+          type: "shift_ended" as const,
+          message: "Shift ended",
+        },
+      ]),
+      satellites: [],
+      sonarEvidence: null,
+      events: [],
+    });
+    expect(overnightVm.shiftTimeLabel).toContain("23:45:00");
+    expect(overnightVm.shiftTimeLabel).toContain("06:15:10");
   });
 
   it("renders empty-state views cleanly without crashing", async () => {
