@@ -510,16 +510,36 @@ function buildThermalReceipt(
   shiftEndEventId: string
 ): NewspaperThermalReceipt {
   const latestByIssue = new Map<string, string>();
+  const budgetCostByIssue = new Map<string, number>();
   for (const ev of events) {
     if (ev.issueKey) latestByIssue.set(ev.issueKey, ev.id);
+    if (ev.type === "budget_update" && ev.issueKey) {
+      const usd =
+        ev.evidence?.costUsd ??
+        (typeof ev.data?.usdSpent === "number" ? ev.data.usdSpent : 0);
+      if (usd > 0) {
+        budgetCostByIssue.set(
+          ev.issueKey,
+          Number(((budgetCostByIssue.get(ev.issueKey) ?? 0) + usd).toFixed(4))
+        );
+      }
+    }
   }
   const pricedRows = [...s.issues]
-    .filter((i) => i.costUsd > 0)
-    .sort((a, b) => b.costUsd - a.costUsd)
+    .map((i) => ({
+      ...i,
+      // Reconcile receipt items from budget_update events so line items match TOTAL SPENT.
+      effectiveCost:
+        budgetCostByIssue.size > 0
+          ? (budgetCostByIssue.get(i.issueKey) ?? 0)
+          : i.costUsd,
+    }))
+    .filter((i) => i.effectiveCost > 0)
+    .sort((a, b) => b.effectiveCost - a.effectiveCost)
     .slice(0, 6)
     .map((i) => ({
       label: `${i.issueKey} (${i.finalState})`,
-      amount: `$${i.costUsd.toFixed(2)}`,
+      amount: `$${i.effectiveCost.toFixed(2)}`,
       eventId: latestByIssue.get(i.issueKey) ?? shiftEndEventId,
     }));
 
@@ -840,7 +860,7 @@ export function buildMorningNewspaperViewModel(params: {
     subhead: subheadParts.join(" • "),
     volLabel: `VOL. 124, NO. ${Math.max(1, s.attempted)}`,
     dateLabel: formatDispatchDate(s.startedAt ?? s.endedAt),
-    dispatchLabel: `$${s.costUsd.toFixed(2)} (TOKENS, NOT PENNIES)`,
+    dispatchLabel: "LEDGER-PROVENANCED DISPATCH",
     headline: buildHeadline(s),
     deck: `Night shift burned ${s.debtMinutesBurned}m ledger debt across ${s.attempted} attempted issue(s) on ${projectKey ?? "the target fork"} for $${s.costUsd.toFixed(2)}.`,
     fiveLineSummary,
