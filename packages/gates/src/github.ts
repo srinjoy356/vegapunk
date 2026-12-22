@@ -1,7 +1,12 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PullRequest, ScmPort } from "@vegapunk/contract";
+import type {
+  PullRequest,
+  PullRequestCiFailureDetail,
+  PullRequestCiStatus,
+  ScmPort,
+} from "@vegapunk/contract";
 import type { GitHubAdapterConfig } from "./config.js";
 import {
   AdapterCommandError,
@@ -34,6 +39,7 @@ interface RawGitHubPullRequest {
   merge_commit_sha?: unknown;
   head?: {
     ref?: unknown;
+    sha?: unknown;
   };
 }
 
@@ -43,9 +49,17 @@ interface RawCheckRunsResponse {
 }
 
 interface RawCheckRun {
+  id?: unknown;
   name?: unknown;
   status?: unknown;
   conclusion?: unknown;
+  html_url?: unknown;
+  details_url?: unknown;
+  output?: {
+    title?: unknown;
+    summary?: unknown;
+    text?: unknown;
+  };
 }
 
 interface RawCombinedStatusResponse {
@@ -144,6 +158,72 @@ export function assertSafeFeatureBranch(
 
 const PASSING_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
 
+/** Extracts concise error lines and tail context from a GitHub Actions job log. */
+export function extractCiFailureLogTail(rawLog: string, maxChars = 2200): string {
+  const lines = rawLog
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+/, "").trimEnd())
+    .filter((line) => line.trim().length > 0);
+  if (lines.length === 0) {
+    return "";
+  }
+  const errorIndices: number[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/(?:error\s+TS\d+|SyntaxError|TypeError|ERR!|\bFAIL\b|ELIFECYCLE|^\s*×\s+|\berror:)/i.test(lines[i]!)) {
+      errorIndices.push(i);
+    }
+  }
+  const picked = new Set<number>();
+  if (errorIndices.length > 0) {
+    for (const idx of errorIndices.slice(-8)) {
+      for (let j = Math.max(0, idx - 2); j <= Math.min(lines.length - 1, idx + 4); j += 1) {
+        picked.add(j);
+      }
+    }
+  }
+  const tailStart = Math.max(0, lines.length - 30);
+  for (let j = tailStart; j < lines.length; j += 1) {
+    picked.add(j);
+  }
+  const sorted = Array.from(picked).sort((a, b) => a - b);
+  const joined = sorted.map((idx) => lines[idx]!).join("\n");
+  if (joined.length <= maxChars) {
+    return joined;
+  }
+  return joined.slice(-maxChars);
+}
+
+function formatCheckRunOutputSummary(run: RawCheckRun): string | undefined {
+  if (!isRecord(run.output)) {
+    return undefined;
+  }
+  const parts = [run.output.title, run.output.summary, run.output.text]
+    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+    .map((v) => v.trim());
+  if (parts.length === 0) {
+    return undefined;
+  }
+  const combined = parts.join("\n");
+  return combined.length > 1000 ? combined.slice(0, 1000) : combined;
+}
+
+function extractActionsJobId(run: RawCheckRun): number | undefined {
+  if (typeof run.id === "number" && Number.isInteger(run.id) && run.id > 0) {
+    return run.id;
+  }
+  for (const candidate of [run.details_url, run.html_url]) {
+    if (typeof candidate !== "string") continue;
+    const match = /\/job\/(\d+)/.exec(candidate);
+    if (match?.[1]) {
+      const parsed = Number.parseInt(match[1], 10);
+      if (Number.isInteger(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+  }
+  return undefined;
+}
+
 /** Shared HTTP client for GitHub REST API v3 endpoints scoped to the target fork. */
 export class GitHubApiClient {
   private readonly config: GitHubAdapterConfig;
@@ -215,7 +295,7 @@ export class GitHubApiClient {
 
   async getPullRequest(
     prNumber: number
-  ): Promise<PullRequest & { mergeCommitSha?: string }> {
+  ): Promise<PullRequest & { mergeCommitSha?: string; headSha?: string }> {
     const url = this.repoUrl(`/pulls/${prNumber}`);
     const { data } = await requestJson<unknown>({
       adapter: "GitHub",
@@ -231,7 +311,15 @@ export class GitHubApiClient {
       typeof raw.merge_commit_sha === "string" && raw.merge_commit_sha.length > 0
         ? raw.merge_commit_sha
         : undefined;
-    return { ...mapped, ...(mergeCommitSha ? { mergeCommitSha } : {}) };
+    const headSha =
+      isRecord(raw.head) && typeof raw.head.sha === "string" && raw.head.sha.length > 0
+        ? raw.head.sha
+        : undefined;
+    return {
+      ...mapped,
+      ...(mergeCommitSha ? { mergeCommitSha } : {}),
+      ...(headSha ? { headSha } : {}),
+    };
   }
 
   async createPullRequest(params: {
@@ -462,6 +550,116 @@ export class GitHubApiClient {
     return {
       ciGreen,
       sonarGateOk: sonarCheckFound ? sonarCheckOk : ciGreen,
+    };
+  }
+
+  private async fetchJobLogTail(jobId: number): Promise<string | undefined> {
+    const fetchFn = this.fetchImpl ?? fetch;
+    const url = this.repoUrl(`/actions/jobs/${jobId}/logs`);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(this.config.timeoutMs, 15_000));
+    try {
+      const response = await fetchFn(url, {
+        method: "GET",
+        headers: this.buildHeaders(),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        return undefined;
+      }
+      const raw = await response.text();
+      const tail = extractCiFailureLogTail(raw);
+      return tail.length > 0 ? tail.replaceAll(this.config.token, "[REDACTED]") : undefined;
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async getPullRequestCiStatus(prNumber: number): Promise<PullRequestCiStatus> {
+    const pr = await this.getPullRequest(prNumber);
+    if (!pr.headSha) {
+      return {
+        status: "NONE",
+        headSha: "",
+        failures: [],
+        pendingNames: [],
+        passingCount: 0,
+      };
+    }
+
+    const checkRunsUrl = this.repoUrl(
+      `/commits/${encodeURIComponent(pr.headSha)}/check-runs?per_page=100`
+    );
+    const { data } = await requestJson<RawCheckRunsResponse>({
+      adapter: "GitHub",
+      url: checkRunsUrl,
+      headers: this.buildHeaders(),
+      timeoutMs: this.config.timeoutMs,
+      fetchImpl: this.fetchImpl,
+      secrets: [this.config.token],
+    });
+    if (!isRecord(data) || !Array.isArray(data.check_runs)) {
+      throw new AdapterParseError(
+        "GitHub",
+        "Expected 'check_runs' array in commit check-runs response."
+      );
+    }
+
+    const failures: PullRequestCiFailureDetail[] = [];
+    const pendingNames: string[] = [];
+    let passingCount = 0;
+
+    for (const rawRun of data.check_runs) {
+      if (!isRecord(rawRun) || typeof rawRun.status !== "string") {
+        throw new AdapterParseError(
+          "GitHub",
+          "Malformed check run entry in commit check-runs response."
+        );
+      }
+      const run = rawRun as RawCheckRun;
+      const name = typeof run.name === "string" && run.name.trim() ? run.name.trim() : "CI Check";
+      if (/sonar/i.test(name)) {
+        continue;
+      }
+      if (run.status !== "completed") {
+        pendingNames.push(name);
+        continue;
+      }
+      const conclusion = typeof run.conclusion === "string" ? run.conclusion : "failure";
+      if (PASSING_CONCLUSIONS.has(conclusion)) {
+        passingCount += 1;
+        continue;
+      }
+      const htmlUrl = typeof run.html_url === "string" ? run.html_url : undefined;
+      const summary = formatCheckRunOutputSummary(run);
+      const jobId = extractActionsJobId(run);
+      const logTail = jobId ? await this.fetchJobLogTail(jobId) : undefined;
+      failures.push({
+        name,
+        conclusion,
+        ...(htmlUrl ? { htmlUrl } : {}),
+        ...(summary ? { summary } : {}),
+        ...(logTail ? { logTail } : {}),
+      });
+    }
+
+    let status: PullRequestCiStatus["status"] = "NONE";
+    if (failures.length > 0) {
+      status = "FAIL";
+    } else if (pendingNames.length > 0) {
+      status = "PENDING";
+    } else if (passingCount > 0) {
+      status = "PASS";
+    }
+
+    return {
+      status,
+      headSha: pr.headSha,
+      failures,
+      pendingNames,
+      passingCount,
     };
   }
 }
@@ -802,5 +1000,9 @@ export class GitHubScmAdapter implements ScmPort {
 
   async mainStatus(): Promise<{ ciGreen: boolean; sonarGateOk: boolean }> {
     return this.client.getRefHealth(this.client.defaultBranch);
+  }
+
+  async pullRequestCiStatus(prNumber: number): Promise<PullRequestCiStatus> {
+    return this.client.getPullRequestCiStatus(prNumber);
   }
 }

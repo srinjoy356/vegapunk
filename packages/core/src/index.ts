@@ -7,5 +7,6 @@ export * from "./shaka.js";
 export * from "./lilith.js";
 export * from "./crash-hook.js";
 export * from "./tirion-fixer.js";
+export * from "./ci-feedback.js";
 export * from "./issue-workflow.js";
 export * from "./daemon.js";

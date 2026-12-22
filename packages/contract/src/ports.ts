@@ -81,6 +81,22 @@ export interface PullRequest {
   state: "open" | "merged" | "closed";
 }
 
+export interface PullRequestCiFailureDetail {
+  name: string;
+  conclusion: string;
+  htmlUrl?: string;
+  summary?: string;
+  logTail?: string;
+}
+
+export interface PullRequestCiStatus {
+  status: "PASS" | "FAIL" | "PENDING" | "NONE";
+  headSha: string;
+  failures: PullRequestCiFailureDetail[];
+  pendingNames: string[];
+  passingCount: number;
+}
+
 export interface ScmPort extends FakeTagged {
   findPullRequest(headBranch: string): Promise<PullRequest | null>;
   pushBranch(worktree: string, branch: string): Promise<{ commitSha: string }>;
@@ -99,6 +115,7 @@ export interface ScmPort extends FakeTagged {
       deleteBranch?: boolean;
     }
   ): Promise<void>;
+  pullRequestCiStatus?(prNumber: number): Promise<PullRequestCiStatus>;
   revertMerged(prNumber: number): Promise<PullRequest>;
   mainStatus(): Promise<{ ciGreen: boolean; sonarGateOk: boolean }>;
 }

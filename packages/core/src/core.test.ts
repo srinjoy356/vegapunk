@@ -22,13 +22,16 @@ import {
   VegapunkSatelliteRuntime,
   YorkGovernor,
   acquirePidLock,
+  assessCiFailureOrigin,
   auditDiffDeterministically,
+  buildCiFailureFeedback,
   buildTirionPrompt,
   explainDecisionWithShaka,
   explainDecisionWithShakaDetailed,
   formatPrBody,
   generateSatelliteNotesWithOmega,
   isTestOrFixturePath,
+  parseCiReferencedFiles,
   parseTirionResultJson,
   readWorktreeUnifiedDiff,
   releasePidLock,
@@ -1531,5 +1534,173 @@ describe("core: LilithAdversarialGate (adversarial_check)", () => {
     expect(rejectSummary.outcomes[0]?.finalState).toBe("REJECTED");
     expect(portsReject.scm.snapshot().prs[0]?.state).toBe("closed");
     expect(portsReject.scm.snapshot().pushedBranches).toEqual([]);
+  });
+
+  it("retries post-PR GitHub Actions CI failures when PR-attributable, holds pre-existing main failures, and rejects exhausted retries", async () => {
+    const dir = makeTempDir("vp-pr-ci-loop-");
+    expect(parseCiReferencedFiles(" ")).toEqual([]);
+    expect(
+      parseCiReferencedFiles("TS1005 in src/inject/dynamic-theme/variables.ts(831,20) and src\\helpers.ts")
+    ).toEqual(["src/inject/dynamic-theme/variables.ts", "src/helpers.ts"]);
+
+    const preExisting = assessCiFailureOrigin({
+      issueFile: "src/ui/options/index.tsx",
+      changedFiles: ["src/ui/options/index.tsx"],
+      mainCiGreen: false,
+      failures: [
+        {
+          name: "Run code tests",
+          conclusion: "failure",
+          logTail: "TS1005 in src/inject/dynamic-theme/variables.ts:831",
+        },
+      ],
+    });
+    expect(preExisting.origin).toBe("preexisting_main");
+    expect(preExisting.fixable).toBe(false);
+
+    const prBroken = assessCiFailureOrigin({
+      issueFile: "src/ui/options/index.tsx",
+      changedFiles: ["src/ui/options/index.tsx"],
+      mainCiGreen: false,
+      failures: [
+        {
+          name: "Run code tests",
+          conclusion: "failure",
+          logTail: "TS1005 in src/ui/options/index.tsx:42",
+        },
+      ],
+    });
+    expect(prBroken.origin).toBe("pr");
+    expect(prBroken.fixable).toBe(true);
+    expect(
+      buildCiFailureFeedback({
+        failures: prBroken.referencedFiles.length > 0 ? [{ name: "Run code tests", conclusion: "failure", logTail: "TS1005" }] : [],
+        diff: "diff --git a/x b/x",
+        attemptNumber: 1,
+      })
+    ).toContain("CI retry #1");
+
+    // 1. PR-caused CI failure gets fixed by Edison on CI retry #1 -> re-pushed -> MERGED
+    const portsHeal = createFakePorts([sampleIssue]);
+    const healFixCalls: Array<{ attempt: number; feedback?: string }> = [];
+    portsHeal.fixer = {
+      fake: true,
+      async fix(req) {
+        healFixCalls.push({ attempt: req.attempt, feedback: req.feedback });
+        return { ok: true, summary: `Fix ${req.attempt}`, costUsd: 0.1 };
+      },
+    };
+    let pushCount = 0;
+    const origPush = portsHeal.scm.pushBranch.bind(portsHeal.scm);
+    portsHeal.scm.pushBranch = async (wt, br) => {
+      pushCount += 1;
+      return origPush(wt, br);
+    };
+    let ciPollCount = 0;
+    portsHeal.scm.pullRequestCiStatus = async () => {
+      ciPollCount += 1;
+      if (ciPollCount === 1) {
+        return { status: "PENDING", headSha: "sha1", failures: [], pendingNames: ["Build"], passingCount: 0 };
+      }
+      if (ciPollCount === 2) {
+        return {
+          status: "FAIL",
+          headSha: "sha1",
+          failures: [
+            {
+              name: "Build & Bundle",
+              conclusion: "failure",
+              htmlUrl: "https://github.com/o/r/actions/runs/1/job/2",
+              summary: "Rollup TS error",
+              logTail: `error TS2304 in ${sampleIssue.file}:10`,
+            },
+          ],
+          pendingNames: [],
+          passingCount: 1,
+        };
+      }
+      return { status: "PASS", headSha: "sha2", failures: [], pendingNames: [], passingCount: 2 };
+    };
+
+    const healDaemon = new VegapunkDaemon({
+      shiftId: "ci-heal",
+      shiftDir: join(dir, "shift-heal"),
+      stateDir: join(dir, "state-heal"),
+      policy: { ...TEST_POLICY, concurrency: 1, maxPrCiRetries: 2 },
+      ports: portsHeal,
+      synthetic: true,
+      extraGates: [new LilithAdversarialGate()],
+      heartbeatIntervalMs: 0,
+      gatePollIntervalMs: 1,
+      patrolTicks: 0,
+    });
+    const healSummary = await healDaemon.run();
+    expect(healSummary.outcomes[0]?.finalState).toBe("MERGED");
+    expect(pushCount).toBe(2);
+    expect(healFixCalls).toHaveLength(2);
+    expect(healFixCalls[1]?.feedback).toContain("GitHub Actions CI checks failed");
+    expect(healFixCalls[1]?.feedback).toContain("error TS2304");
+    expect(healSummary.outcomes[0]?.costUsd).toBe(0.2);
+
+    // 2. Pre-existing failure on base branch (mainCiGreen: false + unrelated file) -> NEEDS_HUMAN
+    const portsMainRed = createFakePorts([sampleIssue]);
+    portsMainRed.scm.mainStatus = async () => ({ ciGreen: false, sonarGateOk: true });
+    portsMainRed.scm.pullRequestCiStatus = async () => ({
+      status: "FAIL",
+      headSha: "sha-red",
+      failures: [
+        {
+          name: "Run code tests",
+          conclusion: "failure",
+          logTail: "TS1005 in src/inject/dynamic-theme/variables.ts:831",
+        },
+      ],
+      pendingNames: [],
+      passingCount: 1,
+    });
+    const mainRedDaemon = new VegapunkDaemon({
+      shiftId: "ci-main-red",
+      shiftDir: join(dir, "shift-main-red"),
+      stateDir: join(dir, "state-main-red"),
+      policy: { ...TEST_POLICY, concurrency: 1, maxPrCiRetries: 2 },
+      ports: portsMainRed,
+      synthetic: true,
+      heartbeatIntervalMs: 0,
+      gatePollIntervalMs: 1,
+      patrolTicks: 0,
+    });
+    const mainRedSummary = await mainRedDaemon.run();
+    expect(mainRedSummary.outcomes[0]?.finalState).toBe("NEEDS_HUMAN");
+    const mainRedLedger = readLedger(join(dir, "shift-main-red", "ledger.jsonl"));
+    expect(mainRedLedger.filter((e) => e.type === "fix_started")).toHaveLength(1);
+
+    // 3. Persistent PR-caused CI failure after exhausting maxPrCiRetries -> REJECTED
+    const portsFailCi = createFakePorts([sampleIssue]);
+    portsFailCi.scm.pullRequestCiStatus = async () => ({
+      status: "FAIL",
+      headSha: "sha-fail",
+      failures: [
+        {
+          name: "Build & Bundle",
+          conclusion: "failure",
+          logTail: `TS2322 in ${sampleIssue.file}:5`,
+        },
+      ],
+      pendingNames: [],
+      passingCount: 0,
+    });
+    const failCiDaemon = new VegapunkDaemon({
+      shiftId: "ci-exhaust",
+      shiftDir: join(dir, "shift-exhaust"),
+      stateDir: join(dir, "state-exhaust"),
+      policy: { ...TEST_POLICY, concurrency: 1, maxPrCiRetries: 1 },
+      ports: portsFailCi,
+      synthetic: true,
+      heartbeatIntervalMs: 0,
+      gatePollIntervalMs: 1,
+      patrolTicks: 0,
+    });
+    const failCiSummary = await failCiDaemon.run();
+    expect(failCiSummary.outcomes[0]?.finalState).toBe("REJECTED");
   });
 });
