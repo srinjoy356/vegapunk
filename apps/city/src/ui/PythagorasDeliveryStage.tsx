@@ -89,28 +89,27 @@ export function PythagorasDeliveryStage({
 
     setPhase("walking");
     setWalkSettled(false);
-    const stepTimer = window.setTimeout(() => setWalkSettled(true), 40);
-    const walkDone = window.setTimeout(() => setPhase("opening"), 800);
-    const openDone = window.setTimeout(() => setPhase("delivering"), 2150);
-    const deliverDone = window.setTimeout(() => setPhase("delivered"), 2950);
+    let rafId = 0;
+    const stepTimer = window.setTimeout(() => {
+      rafId = window.requestAnimationFrame(() => setWalkSettled(true));
+    }, 40);
+    const walkDone = window.setTimeout(() => setPhase("opening"), 1450);
+    const openDone = window.setTimeout(() => setPhase("delivering"), 2500);
+    const deliverDone = window.setTimeout(() => setPhase("delivered"), 3350);
 
     return () => {
       window.clearTimeout(stepTimer);
+      window.cancelAnimationFrame(rafId);
       window.clearTimeout(walkDone);
       window.clearTimeout(openDone);
       window.clearTimeout(deliverDone);
     };
   }, [runCounter, initialPhase, shiftId]);
 
-  const courierLeft = phase === "walking" && !walkSettled ? "72%" : "50%";
+  const isStartingAtKiosk = phase === "walking" && !walkSettled;
+  const courierLeft = isStartingAtKiosk ? "86%" : "50%";
+  const courierOpacity = isStartingAtKiosk ? 0 : 1;
   const isAnimating = phase !== "delivered";
-
-  const statusText =
-    phase === "walking"
-      ? "Pythagoras is bringing the morning edition from the kiosk..."
-      : phase === "opening"
-        ? "Pythagoras opens the dispatch book..."
-        : "Delivering Morning Newspaper...";
 
   return (
     <div className="vp-delivery-wrap" data-testid="pythagoras-delivery-stage" data-phase={phase}>
@@ -142,16 +141,16 @@ export function PythagorasDeliveryStage({
               </button>
             </div>
 
-            <div className="vp-delivery-courier" style={{ left: courierLeft }}>
+            <div
+              className="vp-delivery-courier"
+              style={{ left: courierLeft, opacity: courierOpacity }}
+            >
               <CourierSpriteStrip phase={phase} />
             </div>
 
             {phase === "delivering" && (
               <div className="vp-delivery-paper-bundle">EXTRA! MORNING EDITION</div>
             )}
-          </div>
-          <div className="vp-delivery-scene-bottom">
-            <div className="vp-delivery-status">{statusText}</div>
           </div>
         </div>
       ) : (

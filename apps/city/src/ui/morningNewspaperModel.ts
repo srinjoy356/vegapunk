@@ -6,10 +6,18 @@ import {
   type MorningReportSummary,
   type SonarBeforeAfterEvidence,
 } from "@vegapunk/report";
-import type { AgentId } from "./city-types.js";
-import { formatShortTime, type ReportSatelliteCard } from "./cityViewHelpers.js";
+import type { AgentId, BuildingId } from "./city-types.js";
+import { formatShortTime, toUiEvent, type ReportSatelliteCard } from "./cityViewHelpers.js";
 import { AGENTS } from "./city-theme.js";
+import { defaultHooks, STEP_BUILDING } from "./ledger.js";
 import { MORNING_NEWSPAPER_CSS } from "./morningNewspaperStyles.js";
+import {
+  BUILDING_TO_ROOM,
+  computeUniqueSeatsForAgents,
+  deriveCitySnapshot,
+  ROOM_LABELS,
+} from "./officeEngine.js";
+import { OFFICE_MAP, ROOM_REGIONS, SPRITES } from "../officeAssets.js";
 
 export const NEWSPAPER_ASSET_FILES = [
   "paper.jpg",
@@ -170,11 +178,145 @@ export interface NewspaperCrewItem {
   eventId: string;
 }
 
+export interface NewspaperCctvActor {
+  id: AgentId;
+  name: string;
+  spriteSrc: string;
+  xPct: number;
+  yPct: number;
+  status: string;
+  badge: string | null;
+  isTarget: boolean;
+}
+
 export interface NewspaperCctvItem {
   id: string;
+  seq: number;
   cameraLabel: string;
   time: string;
   caption: string;
+  stepLabel: string;
+  issueKey?: string;
+  focusRoomLabel: string;
+  mapSrc: string;
+  panLeftPct: number;
+  panTopPct: number;
+  zoomPct: number;
+  isBlackout: boolean;
+  actors: NewspaperCctvActor[];
+}
+
+function clampPct(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function resolveCctvStep(ev: ContractLedgerEvent): string | undefined {
+  const dataStep = ev.data?.step;
+  if (typeof dataStep === "string" && dataStep.length > 0) return dataStep;
+  const matched = /at step ([a-z_]+)/i.exec(ev.message);
+  return matched?.[1];
+}
+
+function resolveCctvTargetAgent(
+  ev: ContractLedgerEvent,
+  stepBuilding?: BuildingId
+): AgentId {
+  if (ev.agent !== "system") return ev.agent;
+  if (stepBuilding) {
+    const owner = (Object.keys(AGENTS) as AgentId[]).find(
+      (id) => AGENTS[id].home === stepBuilding
+    );
+    if (owner) return owner;
+  }
+  return ev.type === "step_retried_after_crash" ? "edison" : "shaka";
+}
+
+function buildCctvFrame(
+  events: readonly ContractLedgerEvent[],
+  evIdx: number,
+  frameIdx: number
+): NewspaperCctvItem {
+  const ev = events[evIdx]!;
+  const stepName = resolveCctvStep(ev);
+  const stepBuilding =
+    stepName && stepName in STEP_BUILDING
+      ? STEP_BUILDING[stepName as keyof typeof STEP_BUILDING]
+      : undefined;
+  const targetAgent = resolveCctvTargetAgent(ev, stepBuilding);
+  const isBlackout = ev.type === "crash_detected" || ev.type === "chaos_injected";
+  const snap = deriveCitySnapshot({
+    events: events.slice(0, evIdx + 1).map(toUiEvent),
+    hooks: defaultHooks,
+    nightMode: true,
+  });
+
+  const agentIds = Object.keys(AGENTS) as AgentId[];
+  const targetRooms = {} as Record<AgentId, string>;
+  for (const id of agentIds) {
+    targetRooms[id] = snap.agents[id]?.room ?? "briefing";
+  }
+
+  const stepRoom = stepBuilding ? BUILDING_TO_ROOM[stepBuilding] : undefined;
+  const focusRoom =
+    stepRoom ??
+    (snap.warnRoom || snap.glowRoom || targetRooms[targetAgent]) ??
+    "briefing";
+  if (stepRoom) {
+    targetRooms[targetAgent] = stepRoom;
+  }
+
+  const seats = computeUniqueSeatsForAgents(targetRooms, agentIds);
+  const roomReg = ROOM_REGIONS[focusRoom] ?? { x: 10, y: 10, w: 30, h: 30 };
+  const targetSeat = seats[targetAgent] ?? {
+    x: roomReg.x + roomReg.w * 0.5,
+    y: roomReg.y + roomReg.h * 0.55,
+  };
+
+  const zooms = [168, 182, 174, 190];
+  const xNudge = [-2.5, 2.5, -1.5, 3];
+  const yNudge = [-2, 1.5, 2.5, -1.5];
+  const zoomPct = zooms[frameIdx % zooms.length] ?? 175;
+  const focusX = targetSeat.x * 0.72 + (roomReg.x + roomReg.w * 0.5) * 0.28 + (xNudge[frameIdx % xNudge.length] ?? 0);
+  const focusY = targetSeat.y * 0.72 + (roomReg.y + roomReg.h * 0.5) * 0.28 + (yNudge[frameIdx % yNudge.length] ?? 0);
+
+  const panLeftPct = Math.round(clampPct(50 - (focusX / 100) * zoomPct, 100 - zoomPct, 0) * 10) / 10;
+  const panTopPct = Math.round(clampPct(50 - (focusY / 100) * zoomPct, 100 - zoomPct, 0) * 10) / 10;
+
+  const focusRoomLabel = ROOM_LABELS[focusRoom] ?? "EGGHEAD CORRIDOR";
+  const actors: NewspaperCctvActor[] = agentIds.map((id) => {
+    const pos = seats[id] ?? { x: 50, y: 50 };
+    const snapAgent = snap.agents[id];
+    return {
+      id,
+      name: AGENTS[id].name,
+      spriteSrc: SPRITES[id]?.frontLarge ?? "./assets/characters/shaka/front_256.png",
+      xPct: pos.x,
+      yPct: pos.y,
+      status: snapAgent?.status ?? "idle",
+      badge: snapAgent?.badge ?? null,
+      isTarget: id === targetAgent,
+    };
+  });
+
+  return {
+    id: ev.id,
+    seq: ev.seq,
+    cameraLabel: `CAM-0${frameIdx + 1} · ${focusRoomLabel.toUpperCase()}`,
+    time: formatShortTime(ev.ts),
+    caption:
+      ev.type === "step_retried_after_crash"
+        ? `RECOVERY FRAME: ${sanitizeFailureDetail(ev.message, 120)}`
+        : `POWER OUTAGE: ${sanitizeFailureDetail(ev.message, 120)}`,
+    stepLabel: stepName ?? ev.type,
+    issueKey: ev.issueKey,
+    focusRoomLabel,
+    mapSrc: OFFICE_MAP,
+    panLeftPct,
+    panTopPct,
+    zoomPct,
+    isBlackout,
+    actors,
+  };
 }
 
 export interface MorningNewspaperViewModel {
@@ -841,17 +983,15 @@ export function buildMorningNewspaperViewModel(params: {
   }));
 
   const cctvFrames: NewspaperCctvItem[] = events
-    .filter((ev) => ev.type === "crash_detected" || ev.type === "chaos_injected" || ev.type === "step_retried_after_crash")
-    .slice(0, 4)
-    .map((ev, idx) => ({
-      id: ev.id,
-      cameraLabel: `CAM-0${idx + 1} · EGGHEAD CORRIDOR`,
-      time: formatShortTime(ev.ts),
-      caption:
+    .map((ev, origIdx) => ({ ev, origIdx }))
+    .filter(
+      ({ ev }) =>
+        ev.type === "crash_detected" ||
+        ev.type === "chaos_injected" ||
         ev.type === "step_retried_after_crash"
-          ? `RECOVERY FRAME: ${sanitizeFailureDetail(ev.message, 120)}`
-          : `POWER OUTAGE: ${sanitizeFailureDetail(ev.message, 120)}`,
-    }));
+    )
+    .slice(0, 4)
+    .map(({ origIdx }, idx) => buildCctvFrame(events, origIdx, idx));
 
   const { weather, classifieds } = buildWeatherAndClassifieds(events, s, shiftEndId);
   const { quote, rateWire } = buildQuoteAndRateLimit(events, s, shiftEndId);
