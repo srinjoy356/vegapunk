@@ -1,12 +1,6 @@
 <div align="center">
 
-<p>
-  <img src="apps/city/public/assets/icon.png" alt="Vegapunk 01 Emblem" width="68" valign="middle" />
-  &nbsp;&nbsp;
-  <img src="apps/city/public/assets/ui/brand_vegapunk.png" alt="VEGAPUNK Pixel Wordmark" height="54" valign="middle" />
-</p>
-
-<img src="apps/city/public/newspaper/masthead.png" alt="Vegapunk Morning Newspaper — Egghead City Special Dispatch" width="580" />
+<img src="apps/city/public/assets/ui/brand_vegapunk.png" alt="VEGAPUNK" width="460" />
 
 <h3>THE EGGHEAD CITY CHRONICLE &nbsp;•&nbsp; FINAL NIGHT SHIFT EDITION &nbsp;•&nbsp; DEC 23, 2026</h3>
 
@@ -134,6 +128,9 @@ Built specifically for every requirement in the [WeMakeDevs Night Shift Challeng
   <br /><sub><b>2. Live 5x Ledger Replay (<code>Step 967 / 2,340</code>)</b><br />Pathfinding sprites inside Shaka Dome, Edison Workshop, Pythagoras Lab, and York Vault driven strictly by <code>ledger.jsonl</code>.</sub>
 </td>
 </tr>
+</table>
+
+<table>
 <tr>
 <td width="33%" align="center">
   <img src="docs/screenshots/11-issues-tab.jpg" alt="Issues Tab with Shaka Rationale" />
@@ -165,6 +162,9 @@ Built specifically for every requirement in the [WeMakeDevs Night Shift Challeng
   <br /><sub><b>Vegapunk SonarQube Cloud — <code>main</code> Summary</b><br /><code>0</code> New Issues &middot; <b><code>89.81%</code> New Code Coverage</b> (<code>18k</code> new lines) &middot; <code>0.14%</code> Duplication.</sub>
 </td>
 </tr>
+</table>
+
+<table>
 <tr>
 <td width="33%" align="center">
   <img src="docs/screenshots/16-sonar-darkreader-after.jpg" alt="darkreader SonarQube Cloud Post-Shift Snapshot 154 Open Issues" />
@@ -401,11 +401,9 @@ Before switching the main overnight target from `marked` (`105` issues, `2,676` 
 
 <div align="center">
   <br />
-  <img src="apps/city/public/assets/icon.png" alt="Vegapunk 01 Emblem" width="46" valign="middle" />
-  &nbsp;&nbsp;
   <img src="apps/city/public/newspaper/stamp-seal.png" alt="Egghead Office Night Shift Verified Seal" width="74" valign="middle" />
   <br /><br />
-  <img src="apps/city/public/assets/ui/brand_vegapunk.png" alt="VEGAPUNK" height="28" valign="middle" />
+  <img src="apps/city/public/assets/ui/brand_vegapunk.png" alt="VEGAPUNK" width="220" valign="middle" />
   <br />
   <sub><b>PUBLISHED BY VEGAPUNK</b> &nbsp;•&nbsp; BUILT WITH TIRION, OMEGA &amp; SONARQUBE CLOUD FOR NIGHT SHIFT (DEC 2026)</sub>
 </div>
