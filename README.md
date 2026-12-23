@@ -110,7 +110,18 @@ Built specifically for every requirement in the [WeMakeDevs Night Shift Challeng
   <img src="apps/city/public/assets/ui/11_status_ledger_loaded.png" alt="Morning Newspaper" height="28" valign="middle" />
 </p>
 
-> **Transparency note on timestamps:** Screenshots `01` and `10` show the completed **2,340-event `final-20261223` shift** (`26` merged / `21` human / `3` rejected / `$25.68` spent / `130m` ledger debt saved). Screenshots `02`–`09` and `11`–`13` were captured while scrubbing Egghead City's **5x Ledger Replay** at `Step 967/2340` (`06:40:26`, showing the running state up to that checkpoint: `11` merged / `6` human / `6` rejected / `$8.37`), illustrating how every chart updates strictly from events replayed up to the scrubber position.
+> **Transparency note on timestamps:** Screenshot **1 (Egghead Office)** and the complete **Morning Newspaper Broadsheet** show the full **2,340-event `final-20261223` shift** (`26` merged / `21` human / `3` rejected / `$25.68` spent / `130m` ledger debt saved). The **5x Ledger Replay** and telemetry tab captures (`Issues`, `Gates`, `Ledger`) were taken while scrubbing at `Step 967/2340` (`06:40:26`, showing running progress up to that checkpoint: `11` merged / `6` human / `6` rejected / `$8.37`).
+
+<p align="center">
+  <img src="docs/screenshots/vegapunk-morning-newspaper-final-20261223.jpg" alt="Complete Final-20261223 Morning Newspaper Broadsheet Spread" width="100%" />
+  <br />
+  <sub><b>The Complete Morning Newspaper Broadsheet (<code>final-20261223</code> · Full 3-Column Edition)</b><br />Masthead &amp; lead stats (<code>26</code> merged / <code>21</code> needs-human / <code>3</code> rejected) &middot; Honest Failure Log &amp; <code>47</code> Police Lineup cards &middot; Bouncer Funnel &amp; Compute Mart Thermal Receipt (<code>$25.68</code>) &middot; Blackout CCTV (<code>05:57:17</code>) &amp; Wanted Posters &middot; 6-Satellite Voice Briefing &middot; Sunday Funnies 6-Panel Comic &middot; Newsroom Sign-Off. <i>(Click image to zoom full-res.)</i></sub>
+</p>
+
+<details>
+<summary><strong>🖥 Click to Expand Live Egghead City Office, 5x Replay &amp; Telemetry Tab Captures (Office, Replay, Issues, Gates, Ledger)</strong></summary>
+
+<br />
 
 <table>
 <tr>
@@ -121,54 +132,6 @@ Built specifically for every requirement in the [WeMakeDevs Night Shift Challeng
 <td width="50%" align="center">
   <img src="docs/screenshots/02-egghead-office-replay.jpg" alt="Live 5x Replay inside Egghead City" />
   <br /><sub><b>2. Live 5x Ledger Replay (<code>Step 967 / 2,340</code>)</b><br />Pathfinding sprites inside Shaka Dome, Edison Workshop, Pythagoras Lab, and York Vault driven strictly by <code>ledger.jsonl</code>.</sub>
-</td>
-</tr>
-<tr>
-<td width="50%" align="center">
-  <img src="docs/screenshots/03-newspaper-masthead.jpg" alt="Morning Newspaper Broadsheet Masthead" />
-  <br /><sub><b>3. Morning Newspaper Front Page (<code>VOL. 124, NO. 25</code>)</b><br />Deadpan newsroom headline, exact shift timestamps (<code>04:10:22 – 06:40:26</code>), monochrome office print, and <code>NIGHT EDITION</code> ink toggle.</sub>
-</td>
-<td width="50%" align="center">
-  <img src="docs/screenshots/04-newspaper-outcomes-failures.jpg" alt="Morning Newspaper Outcomes and Honest Failure Log" />
-  <br /><sub><b>4. What Went Wrong (Honest Failure Log)</b><br />Reports Sonar before/after deltas, <code>REJECTED</code> diffs, the real <code>05:57:17 CRASH</code> (<code>PID 44732</code>), and <code>STEP RETRIED</code> cards without hiding failures.</sub>
-</td>
-</tr>
-<tr>
-<td width="50%" align="center">
-  <img src="docs/screenshots/06-newspaper-bouncer-receipt.jpg" alt="Corrections Wire, Bouncer Funnel, and Thermal Receipt" />
-  <br /><sub><b>5. Bouncer Funnel, Corrections Wire & Thermal Receipt</b><br />Five-line summary, itemized <i>Egghead Compute Mart</i> receipt, gate drop-off funnel, and hover-for-Event-ID provenance tooltips.</sub>
-</td>
-<td width="50%" align="center">
-  <img src="docs/screenshots/07-newspaper-blackout-cctv.jpg" alt="Security Camera Log Blackout Frames" />
-  <br /><sub><b>6. Security Camera Log (Blackout & Recovery CCTV)</b><br /><code>CAM-01 PUNK RECORDS 05:57:17</code>: stale PID lock <code>44732</code> detected &amp; <code>CAM-02/03</code> recovery snapshots auto-framed from ledger events.</sub>
-</td>
-</tr>
-</table>
-
-<details>
-<summary><strong>📰 Click to Expand Full Broadsheet Supplement &amp; Telemetry Tabs (Police Lineup, Voice Briefing, Sunday Comic, Sign-Off, Issues, Gates, Ledger)</strong></summary>
-
-<br />
-
-<table>
-<tr>
-<td width="50%" align="center">
-  <img src="docs/screenshots/05-newspaper-police-lineup.jpg" alt="Police Lineup Needs Human Queue" />
-  <br /><sub><b>Police Lineup (<code>APPROVAL REQUIRED</code> vs <code>DONE</code>)</b><br />Every PR flagged by Lilith gives one-click <code>OPEN PR ↗</code>, <code>SONAR GATE ↗</code>, and live <code>HUMAN APPROVE PR</code> dispatch.</sub>
-</td>
-<td width="50%" align="center">
-  <img src="docs/screenshots/08-newspaper-voice-briefing.jpg" alt="Morning Voice Briefing Web Speech Cards" />
-  <br /><sub><b>Morning Voice Briefing (6-Satellite Spoken Edition)</b><br />Synthesizes spoken handover notes per satellite via Web Speech API with clickable <code>PLAY BRIEFING</code> &amp; exact event citations.</sub>
-</td>
-</tr>
-<tr>
-<td width="50%" align="center">
-  <img src="docs/screenshots/09-newspaper-sunday-comic.jpg" alt="Sunday Funnies 6-Panel Comic Strip" />
-  <br /><sub><b>Sunday Funnies: 6-Panel Ledger Comic Strip</b><br />Deterministic SVG comic (<i>1. Dusk → 4. Lights Out → 6. Sunrise</i>) compiled from real run outcomes + <code>EXPORT SVG</code> / <code>2400×1600 PNG</code>.</sub>
-</td>
-<td width="50%" align="center">
-  <img src="docs/screenshots/10-newspaper-crew-signoff.jpg" alt="Satellite Newsroom Columnist Sign-Off" />
-  <br /><sub><b>Satellite Columnist Sign-Off (Full Shift Totals)</b><br />Shows completed shift summary: <code>26</code> merged, <code>21</code> human review, <code>3</code> rejected, <code>$25.68</code> spent, <code>130m</code> ledger debt burned.</sub>
 </td>
 </tr>
 <tr>
