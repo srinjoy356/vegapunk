@@ -8,5 +8,7 @@ export * from "./lilith.js";
 export * from "./crash-hook.js";
 export * from "./tirion-fixer.js";
 export * from "./ci-feedback.js";
+export * from "./worktree-hygiene.js";
+export * from "./past-mistakes.js";
 export * from "./issue-workflow.js";
 export * from "./daemon.js";

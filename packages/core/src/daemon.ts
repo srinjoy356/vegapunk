@@ -3,6 +3,7 @@ import {
   assertNoFakes,
   assertTransition,
   type Gate,
+  type IssueState,
   type Policy,
   type PortBundle,
   type SonarIssue,
@@ -21,6 +22,10 @@ import {
   type ShakaExplainerOutput,
 } from "./issue-workflow.js";
 import { VegapunkOmegaMemory } from "./memory.js";
+import {
+  buildPastMistakeFeedback,
+  reconstructIssueFromLedger,
+} from "./past-mistakes.js";
 import { acquirePidLock, releasePidLock } from "./pid-lock.js";
 import { selectBatchWithReport } from "./shaka.js";
 import { YorkGovernor } from "./york.js";
@@ -303,20 +308,20 @@ export class VegapunkDaemon {
       }
 
       const { resumedIssues } = await this.reconcileOnBoot(lock.recoveredFromCrash);
-      const handledKeys = new Set<string>(
-        existingEvents
-          .filter(
-            (e) =>
-              e.issueKey &&
-              (e.state === "MERGED" ||
-                e.state === "NEEDS_HUMAN" ||
-                e.state === "REJECTED" ||
-                e.state === "ROLLED_BACK")
-          )
-          .map((e) => e.issueKey as string)
-      );
+      const latestStateByIssue = new Map<string, IssueState>();
+      const patrolRetriesByIssue = new Map<string, number>();
 
       for (const e of existingEvents) {
+        if (e.issueKey && e.state) {
+          const prev = latestStateByIssue.get(e.issueKey);
+          if (prev === "REJECTED" && e.state === "CLAIMED") {
+            patrolRetriesByIssue.set(
+              e.issueKey,
+              (patrolRetriesByIssue.get(e.issueKey) ?? 0) + 1
+            );
+          }
+          latestStateByIssue.set(e.issueKey, e.state);
+        }
         if (e.type === "pr_merged" && e.issueKey && e.evidence?.prUrl) {
           const match = /\/pull\/(\d+)$/.exec(e.evidence.prUrl);
           if (match?.[1]) {
@@ -331,10 +336,29 @@ export class VegapunkDaemon {
         }
       }
 
+      const handledKeys = new Set<string>();
+      for (const [key, state] of latestStateByIssue.entries()) {
+        if (
+          state === "MERGED" ||
+          state === "NEEDS_HUMAN" ||
+          state === "REJECTED" ||
+          state === "ROLLED_BACK"
+        ) {
+          handledKeys.add(key);
+        }
+      }
+
       const outcomes: IssueWorkflowOutcome[] = [];
       const baseRef = this.options.baseRef ?? "main";
 
-      const processIssue = async (issue: SonarIssue) => {
+      const processIssue = async (
+        issue: SonarIssue,
+        retryOverrides?: {
+          priorState?: IssueState;
+          initialFeedback?: string;
+          attempt?: number;
+        }
+      ) => {
         if (!this.shouldContinue()) {
           return;
         }
@@ -359,15 +383,25 @@ export class VegapunkDaemon {
             issue,
             shiftId: this.options.shiftId,
             baseRef,
-            attempt: 1,
+            attempt: retryOverrides?.attempt ?? 1,
             policy: this.options.policy,
+            ...(retryOverrides?.priorState ? { priorState: retryOverrides.priorState } : {}),
+            ...(retryOverrides?.initialFeedback
+              ? { initialFeedback: retryOverrides.initialFeedback }
+              : {}),
           }
         );
 
         const out = run.output as unknown as IssueWorkflowOutcome | undefined;
         if (out && out.issueKey) {
-          outcomes.push(out);
+          const existingIdx = outcomes.findIndex((o) => o.issueKey === out.issueKey);
+          if (existingIdx >= 0) {
+            outcomes[existingIdx] = out;
+          } else {
+            outcomes.push(out);
+          }
           handledKeys.add(out.issueKey);
+          latestStateByIssue.set(out.issueKey, out.finalState);
           if (out.finalState === "MERGED" && out.prNumber !== undefined) {
             this.recordMergedPr(out.issueKey, out.prNumber);
           }
@@ -469,6 +503,9 @@ export class VegapunkDaemon {
       // 4. Atlas patrol ticks
       const rolledBackPrNumbers: number[] = [];
       const patrolTicks = this.options.patrolTicks ?? 0;
+      const maxPatrolRetries = this.options.policy.maxPatrolRetries ?? 1;
+      const retryRejectedInPatrol =
+        this.options.policy.retryRejectedInPatrol === true && maxPatrolRetries > 0;
       for (let tick = 1; tick <= patrolTicks; tick += 1) {
         if (!this.shouldContinue()) {
           break;
@@ -481,6 +518,67 @@ export class VegapunkDaemon {
         }
         const reverted = await this.runPatrolTick(tick);
         rolledBackPrNumbers.push(...reverted);
+
+        if (retryRejectedInPatrol && this.shouldContinue()) {
+          const allEvents = readLedger(this.ledger.ledgerPath);
+          const retryKeys = Array.from(latestStateByIssue.entries())
+            .filter(
+              ([key, state]) =>
+                state === "REJECTED" &&
+                (patrolRetriesByIssue.get(key) ?? 0) < maxPatrolRetries
+            )
+            .map(([key]) => key);
+
+          for (const issueKey of retryKeys) {
+            if (!this.shouldContinue()) {
+              break;
+            }
+            const issue =
+              (await this.options.ports.issueSource.getIssue(issueKey).catch(() => undefined)) ??
+              reconstructIssueFromLedger(allEvents, issueKey);
+            if (!issue) {
+              continue;
+            }
+            const memoryLessons =
+              memory && this.options.projectKey
+                ? await memory.getRecentConflictLessons({
+                    projectKey: this.options.projectKey,
+                    rule: issue.rule,
+                    baseModel: this.options.fixerModelId ?? "default",
+                    now: this.options.ports.clock.now(),
+                  })
+                : [];
+            const mistakeCtx = buildPastMistakeFeedback({
+              events: allEvents,
+              issue,
+              memoryLessons,
+            });
+            const nextAttempt = Math.max(1, mistakeCtx.maxAttemptSeen) + 1;
+            const nextRetryCount = (patrolRetriesByIssue.get(issueKey) ?? 0) + 1;
+            patrolRetriesByIssue.set(issueKey, nextRetryCount);
+
+            this.ledger.append({
+              subject: `${issueKey}:pythagoras->shaka:patrol_reclaim`,
+              attempt: nextAttempt,
+              agent: "pythagoras",
+              type: "agent_handoff",
+              issueKey,
+              message: `pythagoras -> shaka: Reclaiming rejected ${issueKey} during patrol #${tick} (retry ${nextRetryCount}/${maxPatrolRetries}) with past-mistake lessons`,
+              data: {
+                fromAgent: "pythagoras",
+                toAgent: "shaka",
+                patrolTick: tick,
+                patrolRetry: nextRetryCount,
+              },
+            });
+
+            await processIssue(issue, {
+              priorState: "REJECTED",
+              initialFeedback: mistakeCtx.feedback,
+              attempt: nextAttempt,
+            });
+          }
+        }
       }
 
       const summary: ShiftRunSummary = {

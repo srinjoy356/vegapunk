@@ -41,6 +41,10 @@ import {
 } from "./crew-specs.js";
 import { VegapunkOmegaMemory } from "./memory.js";
 import { formatPrBody } from "./shaka.js";
+import {
+  extractErrorLineSnippets,
+  normalizeModifiedWorktreeFiles,
+} from "./worktree-hygiene.js";
 import type { YorkGovernor } from "./york.js";
 
 export interface IssueWorkflowInput {
@@ -49,6 +53,8 @@ export interface IssueWorkflowInput {
   baseRef: string;
   attempt: number;
   policy: Policy;
+  priorState?: IssueState;
+  initialFeedback?: string;
 }
 
 export interface IssueWorkflowOutcome {
@@ -203,6 +209,7 @@ export function buildIssueWorkflowDefinition(): AgentWorkflow {
           issue: "{{input.issue}}",
           shiftId: "{{input.shiftId}}",
           attempt: "{{input.attempt}}",
+          priorState: "{{input.priorState}}",
         },
       }),
       toolStep("prepare_wt", "vp_prepare_wt", {
@@ -217,6 +224,7 @@ export function buildIssueWorkflowDefinition(): AgentWorkflow {
           issue: "{{input.issue}}",
           worktree: "{{nodes.prepare_wt.content.worktree}}",
           attempt: "{{input.attempt}}",
+          initialFeedback: "{{input.initialFeedback}}",
         },
       }),
       toolStep("local_checks", "vp_local_checks", {
@@ -442,6 +450,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     let testsGate: GateResult;
     let after: TestRunSummary | undefined;
     try {
+      await normalizeModifiedWorktreeFiles(worktree, policy.allowedFileExtensions);
       before ??= await ports.testRunner.run(worktree, "before");
       after = await ports.testRunner.run(worktree, "after");
       const noRegression = after.passed && after.failed <= before.failed;
@@ -613,15 +622,17 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     );
   };
 
-  registerStepTool<{ issue: SonarIssue; attempt: number }>(
+  registerStepTool<{ issue: SonarIssue; attempt: number; priorState?: string }>(
     "shaka",
     "vp_claim",
     "Claim an issue idempotently and record CLAIMED state.",
-    { issue: "object", shiftId: "string", attempt: "number" },
-    async ({ issue, attempt }) => {
+    { issue: "object", shiftId: "string", attempt: "number", priorState: "string" },
+    async ({ issue, attempt, priorState }) => {
       maybeInjectCrash("claim", "before", issue.key);
       emitStepStarted(issue.key, "claim", attempt);
-      assertTransition("QUEUED", "CLAIMED", "shaka");
+      const fromState: IssueState = priorState === "REJECTED" ? "REJECTED" : "QUEUED";
+      assertTransition(fromState, "CLAIMED", "shaka");
+      const isReclaim = fromState === "REJECTED";
       ledger.append({
         subject: issue.key,
         attempt,
@@ -629,7 +640,9 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         type: "issue_claimed",
         issueKey: issue.key,
         state: "CLAIMED",
-        message: `Shaka claimed ${issue.key} (${issue.severity} ${issue.type})`,
+        message: isReclaim
+          ? `Shaka reclaimed rejected ${issue.key} (${issue.severity} ${issue.type}) for retry with past-mistake lessons`
+          : `Shaka claimed ${issue.key} (${issue.severity} ${issue.type})`,
         data: {
           rule: issue.rule,
           type: issue.type,
@@ -637,6 +650,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
           file: issue.file,
           effortMinutes: issue.effortMinutes,
           issueMessage: issue.message,
+          ...(isReclaim ? { reclaimedFrom: "REJECTED" } : {}),
         },
       });
       emitHandoff(
@@ -644,7 +658,9 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         attempt,
         "shaka",
         "edison",
-        `Triaged ${issue.rule} (${issue.effortMinutes}m debt); assigning isolated worktree fix`
+        isReclaim
+          ? `Reclaimed ${issue.key} (${issue.rule}) during patrol; sending prior rejection lessons to Edison`
+          : `Triaged ${issue.rule} (${issue.effortMinutes}m debt); assigning isolated worktree fix`
       );
       await emitStepCompleted(issue.key, "claim", attempt);
       maybeInjectCrash("claim", "after", issue.key);
@@ -674,12 +690,17 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
     }
   );
 
-  registerStepTool<{ issue: SonarIssue; worktree: string; attempt: number }>(
+  registerStepTool<{
+    issue: SonarIssue;
+    worktree: string;
+    attempt: number;
+    initialFeedback?: string;
+  }>(
     "edison",
     "vp_fix",
     "Invoke Edison (Tirion) in the isolated worktree.",
-    { issue: "object", worktree: "string", attempt: "number" },
-    async ({ issue, worktree, attempt }) => {
+    { issue: "object", worktree: "string", attempt: "number", initialFeedback: "string" },
+    async ({ issue, worktree, attempt, initialFeedback }) => {
       maybeInjectCrash("fix", "before", issue.key);
       emitStepStarted(issue.key, "fix", attempt);
       const branch = `vegapunk/${issue.key}`;
@@ -713,7 +734,43 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
         message: `Edison started Tirion fix for ${issue.key}`,
       });
 
-      const res = await ports.fixer.fix({ issue, worktree, attempt });
+      const cleanedInitialFeedback =
+        typeof initialFeedback === "string" &&
+        initialFeedback.trim().length > 0 &&
+        !initialFeedback.includes("{{input.")
+          ? initialFeedback.trim()
+          : "";
+      const memoryLessons =
+        deps.memory && deps.projectKey
+          ? await deps.memory.getRecentConflictLessons({
+              projectKey: deps.projectKey,
+              rule: issue.rule,
+              baseModel: deps.fixerModelId ?? "default",
+              now: ports.clock.now(),
+            })
+          : [];
+      const feedbackParts: string[] = [];
+      if (cleanedInitialFeedback) {
+        feedbackParts.push(cleanedInitialFeedback);
+      }
+      if (
+        memoryLessons.length > 0 &&
+        !cleanedInitialFeedback.includes("Omega Memory Rule Conflicts")
+      ) {
+        feedbackParts.push(
+          `Past Conflict Lessons for ${issue.rule} (Omega Negative Learning Store):\n${memoryLessons
+            .map((m) => `- ${m}`)
+            .join("\n")}`
+        );
+      }
+      const combinedFeedback = feedbackParts.join("\n\n").trim();
+
+      const res = await ports.fixer.fix({
+        issue,
+        worktree,
+        attempt,
+        ...(combinedFeedback ? { feedback: combinedFeedback } : {}),
+      });
       const costUsd = res.costUsd ?? 0;
       const budgetSnap = york.recordFixerRun(costUsd, ports.clock.now());
       ledger.append({
@@ -800,6 +857,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
 
       let before = beforeSummary;
       const maxFixAttempts = policy.maxFixAttempts ?? 3;
+      const maxLocalAttempt = attempt + maxFixAttempts - 1;
       let currentAttempt = attempt;
       let latestFixSummary = fixSummary;
       let retryCostUsd = 0;
@@ -819,18 +877,22 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
       while (
         !check.localPassed &&
         !check.hasInconclusive &&
-        currentAttempt < maxFixAttempts &&
+        currentAttempt < maxLocalAttempt &&
         york.canRunFixer(ports.clock.now())
       ) {
         const scopeFailed = check.gates.some(
           (g) => g.gateId === "scope_ok" && g.status === "fail"
         );
         const diffBeforeRetry = await readWorktreeDiffSafe(worktree);
-        const rawFeedback = formatPythagorasFeedback({
+        const rawFeedbackBase = formatPythagorasFeedback({
           gates: check.gates,
           failureOutput: check.failureOutput,
           diff: diffBeforeRetry,
         });
+        const errorSnippets = extractErrorLineSnippets(worktree, check.failureOutput);
+        const rawFeedback = errorSnippets
+          ? `${rawFeedbackBase}\n\n${errorSnippets}`
+          : rawFeedbackBase;
         let synthesizedHint: string | null = null;
         if (deps.pythagorasFeedbackSynthesizer) {
           const synth = await deps.pythagorasFeedbackSynthesizer({
@@ -854,7 +916,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
           currentAttempt,
           "pythagoras",
           "edison",
-          `Checks failed (${check.gates.filter((g) => g.status !== "pass").map((g) => g.gateId).join(", ")}); returning diagnostics for retry ${currentAttempt}/${maxFixAttempts}`
+          `Checks failed (${check.gates.filter((g) => g.status !== "pass").map((g) => g.gateId).join(", ")}); returning diagnostics for retry ${currentAttempt}/${maxLocalAttempt}`
         );
         ledger.append({
           subject: issue.key,
@@ -863,7 +925,7 @@ export function createIssueToolRegistry(deps: IssueWorkflowDeps): ToolRegistry {
           type: "fix_started",
           issueKey: issue.key,
           state: "FIXING",
-          message: `Edison retrying Tirion fix for ${issue.key} (attempt ${currentAttempt}/${maxFixAttempts}) with Pythagoras feedback`,
+          message: `Edison retrying Tirion fix for ${issue.key} (attempt ${currentAttempt}/${maxLocalAttempt}) with Pythagoras feedback`,
         });
 
         const retryRes = await ports.fixer.fix({
@@ -1669,7 +1731,11 @@ export async function runOrResumeIssueWorkflow(
   }
 
   const run = await runner.run(workflow, {
-    input: input as unknown as JsonValue,
+    input: {
+      ...input,
+      priorState: input.priorState ?? "QUEUED",
+      initialFeedback: input.initialFeedback ?? "",
+    } as unknown as JsonValue,
   });
   return { run, resumed: false };
 }
