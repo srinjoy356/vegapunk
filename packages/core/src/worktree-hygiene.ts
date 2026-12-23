@@ -149,6 +149,17 @@ function parseLineColFromLintLine(
   };
 }
 
+function stripContainerRootPrefix(filePath: string): string {
+  const parts = filePath.split("/");
+  if (parts.length > 3 && parts[0] === "" && parts[1] === "tmp" && parts[2] === "work") {
+    return parts.slice(3).join("/");
+  }
+  if (parts.length > 2 && parts[0] === "" && parts[1] === "workspace") {
+    return parts.slice(2).join("/");
+  }
+  return filePath;
+}
+
 function resolveContainerOrWorktreePath(
   worktree: string,
   rawFileLine: string
@@ -157,11 +168,7 @@ function resolveContainerOrWorktreePath(
   if (!trimmed || trimmed.includes(" ")) {
     return undefined;
   }
-  const relCandidate = trimmed.startsWith("/tmp/work/")
-    ? trimmed.slice("/tmp/work/".length)
-    : trimmed.startsWith("/workspace/")
-      ? trimmed.slice("/workspace/".length)
-      : trimmed;
+  const relCandidate = stripContainerRootPrefix(trimmed);
   const abs = resolve(worktree, relCandidate);
   if (!isPathInsideWorktree(worktree, abs) || !existsSync(abs)) {
     return undefined;
