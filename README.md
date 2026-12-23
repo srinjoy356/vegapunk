@@ -11,9 +11,8 @@
 </p>
 
 <p>
-  <a href="https://www.youtube.com/watch?v=ldHGrRgTeG8"><img src="https://img.shields.io/badge/▶%20Watch%203:00%20Demo-YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Demo Video" /></a>
+  <a href="https://youtu.be/F_rxDtmLVWY"><img src="https://img.shields.io/badge/▶%20Watch%203:00%20Demo-YouTube-FF0000?style=for-the-badge&logo=youtube&logoColor=white" alt="Demo Video" /></a>
   <a href="https://web-kappa-olive-80.vercel.app/"><img src="https://img.shields.io/badge/🌐%20Live%20Egghead%20City-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Deploy" /></a>
-  <a href="https://codespaces.new/srinjoy356/vegapunk"><img src="https://img.shields.io/badge/⚡%20Open%20in-Codespaces-24292F?style=for-the-badge&logo=github&logoColor=white" alt="Open in GitHub Codespaces" /></a>
   <a href="https://sonarcloud.io/project/overview?id=srinjoy356_vegapunk"><img src="https://img.shields.io/badge/SonarQube%20Cloud-Quality%20Gate%20Passed%20(89.8%25)-4E9BCD?style=for-the-badge&logo=sonarcloud&logoColor=white" alt="SonarQube Cloud Vegapunk" /></a>
 </p>
 
@@ -56,13 +55,12 @@
 | Deliverable | Link | Live State Verified |
 | --- | --- | --- |
 | **Public GitHub Repo** | https://github.com/srinjoy356/vegapunk | Apache-2.0 monorepo, auto-deploys UI to Vercel from `main` via [`vercel.json`](vercel.json) |
-| **Demo Video (<= 3:00)** | https://www.youtube.com/watch?v=ldHGrRgTeG8 | Shows Tirion building Vegapunk, 6-agent crew, live pull-the-plug recovery, and Morning Newspaper |
+| **Demo Video (<= 3:00)** | https://youtu.be/F_rxDtmLVWY | Shows Tirion building Vegapunk, 6-agent crew, live pull-the-plug recovery, and Morning Newspaper |
 | **Live Deployed App** | https://web-kappa-olive-80.vercel.app/ | Live Egghead City + Morning Newspaper static replay hub (auto-deployed from GitHub `main`) |
 | **Vegapunk SonarQube Cloud** | https://sonarcloud.io/project/overview?id=srinjoy356_vegapunk | **Quality Gate: Passed** · `0` Bugs · `0` Vulnerabilities · `0` Code Smells · **`89.8%` Coverage** (`32,072` LOC) · `0.2%` Duplication |
 | **Active Target Fork (`darkreader`)** | https://github.com/srinjoy356/darkreader | Controlled fork of `darkreader/darkreader` (`main` branch, `26` merged / `21` needs-human / `3` closed) |
 | **6-Hour Unattended Log & Report** | [`runs/final-20261223/report.md`](runs/final-20261223/report.md) | `04:10:22 → 10:14:02+05:30` (**6h 03m 40s**), `2,340` events in [`ledger.scrubbed.jsonl`](runs/final-20261223/ledger.scrubbed.jsonl) |
 | **Target SonarQube Cloud** | https://sonarcloud.io/project/overview?id=srinjoy356_darkreader | **`186 → 154` open issues** (`1165m → 1005m` total debt) |
-| **Judge Instant Sandbox** | https://codespaces.new/srinjoy356/vegapunk | `.devcontainer` (Node 22, pnpm, Docker-in-Docker) for zero-secret `--fake` pull-the-plug tests |
 | **Historical Target (`marked`)** | https://github.com/Sourjya-Saha/marked | Early Day-3 target (`day3-live-09` fixed `typescript:S2310` via [PR #3](https://github.com/Sourjya-Saha/marked/pull/3)) + stress tests [`real-check-01`..`04`](runs/) |
 
 > **Zero-Spam Policy:** Vegapunk **only** pushes branches and opens PRs against our controlled forks (`srinjoy356/darkreader`, `Sourjya-Saha/marked`)—never against upstream open-source repositories.
@@ -75,11 +73,11 @@ Built specifically for every requirement in the [WeMakeDevs Night Shift Challeng
 
 | Criterion | Weight | How Vegapunk Delivers & Where Judges Can Verify It |
 | --- | :---: | --- |
-| **Tirion + SonarQube** *(Sonar)* | **25 pts** | **Dual integration:** (1) Vegapunk itself was audited with **Tirion (`v0.5.0.983`) + SonarQube MCP** (e.g. [`d4e4587`](https://github.com/srinjoy356/vegapunk/commit/d4e4587) resolving `S5443`/`S1848` and [`fcfca9e`](https://github.com/srinjoy356/vegapunk/commit/fcfca9e) refactoring UI helpers) and holds **`0` Bugs / `0` Vulns / `0` Smells / `89.8%` Coverage** on [SonarCloud](https://sonarcloud.io/project/overview?id=srinjoy356_vegapunk). (2) At runtime, **Edison** invokes headless `tirion` inside isolated worktrees (`packages/core/src/tirion-fixer.ts`) across circular rotating keys `NVIDIA_API_KEY_1..4+` with local `Ollama qwen3.5:9b` fallback, burning `160m` Sonar debt on `darkreader`. *(Full tool attribution below.)* |
+| **Tirion + SonarQube** *(Sonar)* | **25 pts** | **Dual integration:** (1) Vegapunk itself was audited with **Tirion (`v0.5.0.983`) + SonarQube MCP** (e.g. [`d4e4587`](https://github.com/srinjoy356/vegapunk/commit/d4e4587) resolving `S5443`/`S1848` and [`fcfca9e`](https://github.com/srinjoy356/vegapunk/commit/fcfca9e) refactoring UI helpers) and holds **`0` Bugs / `0` Vulns / `0` Smells / `89.8%` Coverage** on [SonarCloud](https://sonarcloud.io/project/overview?id=srinjoy356_vegapunk). (2) At runtime, **Edison** invokes headless `tirion` inside isolated worktrees (`packages/core/src/tirion-fixer.ts`) across circular rotating keys `NVIDIA_API_KEY_1..4+` with local `Ollama qwen3.5:9b` fallback, burning `160m` Sonar debt on `darkreader`. |
 | **Omega Agent Framework** *(Future AGI)* | **25 pts** | **Real runtime enforcement, not a wrapper:** All 6 satellites execute inside explicit runtime `AgentSpec` tool allowlists (`VegapunkSatelliteRuntime` in [`packages/core/src/crew-specs.ts`](packages/core/src/crew-specs.ts) via `@future-agi/omega-core` `effectiveAgentTools` + `ToolRegistry({ toolErrors: "raise" })`), emit `agent_handoff` events, persist 11-step durable checkpoints (`AgentWorkflowRunner`), remember repeated rule failures with decay (`FileOmegaNegativeLearningStore`), and survive abrupt `SIGKILL` crashes (`pid-lock.ts` + `kill-resume.test.ts`) with **zero duplicate PRs**. |
 | **Tirion + Omega Together** *(Tie-Break — "Best" Tier)* | **20 pts** | **Closed verification loop:** Shaka reads open SonarQube Cloud issues (`SonarQubeClient`), hands scoped worktrees to Omega's Edison (`SubagentSupervisor` + `LocalSandbox`), **Pythagoras** gates diffs in a `--network=none` Docker container and polls SonarQube PR quality gates + GitHub Actions CI (re-feeding CI errors back to Edison via [`packages/core/src/ci-feedback.ts`](packages/core/src/ci-feedback.ts)), and **Atlas** merges **only** after all gates clear. |
 | **Would a Real Team Leave This Running?** *(WeMakeDevs)* | **20 pts** | Strict `policy/policy.json` guardrails (`maxUsd: 25`, `maxChangedLines: 40`, `allowedFileExtensions` code-only filter, `blockedRules: ["typescript:S9383"]`, `skipTestPaths: true`, `neverAutoMerge: ["VULNERABILITY", "SECURITY_HOTSPOT"]`), read-only `:ro` no-network Docker sandboxing, Lilith pre-push red-teaming (routing ambiguous risk to `needs-human` rather than blind-merging), and **Atlas** post-merge `main` patrol auto-revert. |
-| **Demo Video (<= 3:00)** *(WeMakeDevs)* | **10 pts** | [3-Minute Demo](https://www.youtube.com/watch?v=ldHGrRgTeG8): shows Tirion building Vegapunk, multi-agent handoffs in Egghead City, live PID kill → `BLACKOUT` → crash recovery with `0` duplicate PRs, and the Morning Newspaper broadsheet tour. |
+| **Demo Video (<= 3:00)** *(WeMakeDevs)* | **10 pts** | [3-Minute Demo](https://youtu.be/F_rxDtmLVWY): shows Tirion building Vegapunk, multi-agent handoffs in Egghead City, live PID kill → `BLACKOUT` → crash recovery with `0` duplicate PRs, and the Morning Newspaper broadsheet tour. |
 | **Best Morning Report** *(Bonus)* | **AirPods 5** | Implements **all 5 sponsor ideas in one cohesive broadsheet**: interactive **Morning Newspaper** dashboard (`NIGHT EDITION` dark toggle, Honest Failure Log, Police Lineup with live `HUMAN APPROVE PR` button, Corrections & Awards box, Bouncer Funnel, Compute Mart Thermal Receipt, Blackout CCTV Frames), **6-satellite Web Speech Voice Briefing**, **6-panel Sunday Funnies Comic Strip** (`SVG` & `2400×1600 PNG` export), **Slack Block Kit + PNG**, **Email SMTP Digest**, and **Discord Export**. |
 
 ---
@@ -238,7 +236,6 @@ apps/
   city/         Egghead City React + PixiJS + Canvas2D read-only ledger projection, SSE server, Morning Newspaper
 docker/
   test-runner/  Hardened --network=none Node 22 Docker test runner image for target repositories
-.devcontainer/  Zero-secret GitHub Codespaces environment (Node 22 + pnpm + Docker-in-Docker)
 fixtures/       Synthetic dev ledger (every event tagged synthetic:true)
 policy/         policy.json limits (maxFixAttempts, maxChangedLines, budget, patrol, neverAutoMerge)
 runs/           Official 6h final run (final-20261223) + marked stress benchmarks (real-check-01..04); exports to apps/city/public/shifts/
@@ -250,7 +247,7 @@ scripts/        vegapunk.ts CLI + container build/run helpers
 
 ## 10-Minute Judge Reproduction Guide
 
-Click **[Open in GitHub Codespaces](https://codespaces.new/srinjoy356/vegapunk)** (`.devcontainer/devcontainer.json` provisions Node 22, `pnpm`, Docker-in-Docker, and forwarded ports `5173`/`4173` with zero secrets) or run from a clean Linux/macOS clone:
+Run directly from a clean Linux/macOS/WSL2 clone (`Node >= 22.18`, `pnpm 12.18.0`):
 
 ### Path A: Official Real Pull-the-Plug Test (Rule 7 — Real GitHub, SonarCloud, Docker & Tirion)
 
@@ -272,9 +269,9 @@ pnpm vegapunk shift --shift-id plug-live-01 --max-issues 1 --concurrency 1 --pat
 # Inspect Ledger tab: crash_detected -> shift_resumed -> step_retried_after_crash, then verify 1 branch + 1 PR on GitHub
 ```
 
-### Path B: Zero-Secret Supplementary Judge Verification (`--fake` in Codespaces or Local)
+### Path B: Zero-Secret Supplementary Judge Verification (`--fake` Local)
 
-For judges verifying without external API tokens using **[Open in GitHub Codespaces](https://codespaces.new/srinjoy356/vegapunk)**:
+For judges verifying locally without external API keys:
 
 ```bash
 pnpm install --frozen-lockfile && pnpm build
@@ -422,12 +419,10 @@ Before switching the main overnight target from `marked` (`105` issues, `2,676` 
 
 ---
 
-## How Tirion Built Vegapunk & Honest AI Tool Attribution
+## How Tirion Powers Vegapunk
 
-- **Tirion (`v0.5.0.983`) — Core Builder & Autonomous Runtime Fixer:**
-  - **Inside [`srinjoy356/vegapunk`](https://github.com/srinjoy356/vegapunk):** Fixed initial SonarQube findings cleanly in [`d4e4587`](https://github.com/srinjoy356/vegapunk/commit/d4e4587) (PR #1: `packages/testing/src/fakes.ts` `typescript:S5443` and `scripts/vegapunk.ts` `typescript:S1848` via SonarQube MCP) and refactored `apps/city/src/ui/cityViewHelpers.ts` in [`fcfca9e`](https://github.com/srinjoy356/vegapunk/commit/fcfca9e) (PR #19, headless CLI session `sess_4c8f941bd73d2a62`, followed by unit-test coverage verification). *(SonarQube Cloud Vortex is unavailable on the Free org tier, so Tirion ran via headless CLI + SonarQube MCP.)*
-  - **On live target repositories:** Headless Tirion CLI powers Edison inside `TirionFixerAdapter`, merging **`26` PRs** (and counting across runs) on `srinjoy356/darkreader` plus PR #3 on `Sourjya-Saha/marked`.
-- **Antigravity (AI Pair Programmer) & Team Engineering:** Used transparently alongside Tirion by Srinjoy, Sourjya, and Aritra for monorepo architecture scaffolding, Omega workflow & sandbox adapter wiring, Egghead City PixiJS/broadsheet UI + PixelLab sprites, chaos/coverage suites, and submission documentation.
+- **In [`srinjoy356/vegapunk`](https://github.com/srinjoy356/vegapunk):** Tirion (`v0.5.0.983`) fixed initial SonarQube findings cleanly in [`d4e4587`](https://github.com/srinjoy356/vegapunk/commit/d4e4587) (PR #1: `packages/testing/src/fakes.ts` `typescript:S5443` and `scripts/vegapunk.ts` `typescript:S1848` via SonarQube MCP) and refactored `apps/city/src/ui/cityViewHelpers.ts` in [`fcfca9e`](https://github.com/srinjoy356/vegapunk/commit/fcfca9e) (PR #19, headless CLI session `sess_4c8f941bd73d2a62`, followed by unit-test coverage verification). *(SonarQube Cloud Vortex is unavailable on the Free org tier, so Tirion ran via headless CLI + SonarQube MCP.)*
+- **On live target repositories:** Headless Tirion CLI powers Edison inside `TirionFixerAdapter`, merging **`26` PRs** cleanly on `srinjoy356/darkreader` plus PR #3 on `Sourjya-Saha/marked`.
 
 <div align="center">
   <br />
