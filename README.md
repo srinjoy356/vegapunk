@@ -1,13 +1,31 @@
 <div align="center">
 
-<img src="apps/city/public/newspaper/emblem.png" alt="Vegapunk Emblem" width="64" />
-<br />
-<img src="apps/city/public/newspaper/masthead.png" alt="Vegapunk Morning Newspaper — Egghead City Special Dispatch" width="640" />
+<p>
+  <img src="apps/city/public/assets/icon.png" alt="Vegapunk 01 Emblem" width="68" valign="middle" />
+  &nbsp;&nbsp;
+  <img src="apps/city/public/assets/ui/brand_vegapunk.png" alt="VEGAPUNK Pixel Wordmark" height="54" valign="middle" />
+</p>
+
+<img src="apps/city/public/newspaper/masthead.png" alt="Vegapunk Morning Newspaper — Egghead City Special Dispatch" width="580" />
 
 <h3>THE EGGHEAD CITY CHRONICLE &nbsp;•&nbsp; FINAL NIGHT SHIFT EDITION &nbsp;•&nbsp; DEC 23, 2026</h3>
 
 <p>
   <strong>"All the Fixes That Fit to Merge — LLMs propose, deterministic code disposes."</strong>
+</p>
+
+<p>
+  <img src="apps/city/public/assets/ui/16_role_triage_shaka.png" alt="Shift Completed" height="24" />
+  &nbsp;
+  <img src="apps/city/public/assets/ui/badge_merged.png" alt="Merged" height="24" />
+  &nbsp;
+  <img src="apps/city/public/assets/ui/badge_debt_saved.png" alt="Debt Saved" height="24" />
+  &nbsp;
+  <img src="apps/city/public/assets/ui/badge_spent.png" alt="Spent" height="24" />
+  &nbsp;
+  <img src="apps/city/public/assets/ui/btn_nvidia.png" alt="NVIDIA NIM" height="24" />
+  &nbsp;
+  <img src="apps/city/public/assets/ui/btn_ollama.png" alt="Ollama Fallback" height="24" />
 </p>
 
 <p>
@@ -83,6 +101,14 @@ Built specifically for every requirement in the [WeMakeDevs Night Shift Challeng
 ---
 
 ## Edition In Pictures: Live `final-20261223` Broadsheet & Egghead City Gallery
+
+<p align="center">
+  <img src="apps/city/public/assets/ui/title_egghead_city_office.png" alt="Egghead City Office" height="44" valign="middle" />
+  &nbsp;&nbsp;&nbsp;
+  <img src="apps/city/public/assets/ui/badge_delivered_by_pythagoras.png" alt="Delivered by Pythagoras" height="28" valign="middle" />
+  &nbsp;&nbsp;&nbsp;
+  <img src="apps/city/public/assets/ui/11_status_ledger_loaded.png" alt="Morning Newspaper" height="28" valign="middle" />
+</p>
 
 > **Transparency note on timestamps:** Screenshots `01` and `10` show the completed **2,340-event `final-20261223` shift** (`26` merged / `21` human / `3` rejected / `$25.68` spent / `130m` ledger debt saved). Screenshots `02`–`09` and `11`–`13` were captured while scrubbing Egghead City's **5x Ledger Replay** at `Step 967/2340` (`06:40:26`, showing the running state up to that checkpoint: `11` merged / `6` human / `6` rejected / `$8.37`), illustrating how every chart updates strictly from events replayed up to the scrubber position.
 
@@ -215,12 +241,12 @@ Every satellite runs inside its own explicit `AgentSpec` tool allowlist enforced
 
 | Satellite | Module(s) | Runtime Tool Allowlist (`AgentSpec`) | Deterministic Logic vs LLM Responsibility |
 | --- | --- | --- | --- |
-| **Shaka** *(Triage)* | [`shaka.ts`](packages/core/src/shaka.ts), [`memory.ts`](packages/core/src/memory.ts), [`decide.ts`](packages/contract/src/decide.ts) | `vp_claim`, `vp_explain_decision` *(read-only; cannot edit, test, or merge)* | **Deterministic:** `skipTestPaths`, source-only `allowedFileExtensions`, neutral cold-start + ledger-measured per-rule ROI (`rule-metrics.json`), decaying `FileOmegaNegativeLearningStore` (`>= 2` rejections / `7d`), pure `decide()`. **Optional LLM:** rationale wording only (`tools: []`). |
-| **Edison** *(Fixer)* | [`tirion-fixer.ts`](packages/core/src/tirion-fixer.ts), [`crew-specs.ts`](packages/core/src/crew-specs.ts) | `vp_prepare_wt`, `vp_fix` | **Headless Tirion CLI** (`nvidia/nemotron-3.5-lightning-30b-a3b`) in isolated git worktrees via Omega `SubagentSupervisor` + `LocalSandbox` (`inheritEnv: false`). Rotates **`NVIDIA_API_KEY_1..4+`** circularly before falling back cleanly to local **`Ollama qwen3.5:9b`**. Guarded against non-JS PCRE regexes (`(?>...)`). |
-| **Pythagoras** *(Verifier)* | [`test-runner.ts`](packages/gates/src/test-runner.ts), [`gates.ts`](packages/gates/src/gates.ts), [`ci-feedback.ts`](packages/core/src/ci-feedback.ts) | `vp_local_checks`, `vp_sonar_gate`, `vp_synthesize_feedback` | **Deterministic gates:** baseline & post-edit `--network=none` Docker unit tests + lint, `scope_ok` (`<= 40` lines), SonarQube Cloud PR gate + post-PR GitHub Actions CI polling (`maxPrCiRetries: 2`). **Optional LLM:** concise retry feedback digest fed back to Edison. |
-| **Lilith** *(Red Team)* | [`lilith.ts`](packages/core/src/lilith.ts) | `vp_adversarial_check` | **Pre-push red-team gate inside `vp_local_checks`:** deterministic diff checks for skipped tests, `@ts-ignore`/`eslint-disable`, `eval`, or leaked secrets (`fail` → retries Edison). Subjective Omega audit emits `inconclusive` (routing PR to `needs-human`) instead of hard-blocking passing fixes. |
-| **York** *(Budget)* | [`york.ts`](packages/core/src/york.ts) | `vp_decide`, `vp_record` | **Pure deterministic code:** tracks total spend (Edison + optional satellite LLM calls), per-rule cost metrics, `maxUsd` / `maxTirionRuns` / `shiftHours` caps, and manual `kill-switch`. |
-| **Atlas** *(Git & Patrol)* | [`daemon.ts`](packages/core/src/daemon.ts), [`github.ts`](packages/gates/src/github.ts) | `vp_commit_push`, `vp_open_pr`, `vp_merge_or_queue`, `vp_patrol_main` | **Pure deterministic code:** pushes only green local diffs, reuses only `open` PRs (`PR #48`), merges under all-green gates, closes rejected PRs + deletes branches, and auto-reverts `main`/`master` commits if post-merge CI turns red. |
+| <img src="apps/city/public/assets/characters/shaka/portrait_128.png" alt="Shaka" width="38" /><br />**Shaka**<br /><img src="apps/city/public/assets/ui/20_role_red_team_lilith.png" alt="TRIAGE" height="16" /> | [`shaka.ts`](packages/core/src/shaka.ts), [`memory.ts`](packages/core/src/memory.ts), [`decide.ts`](packages/contract/src/decide.ts) | `vp_claim`, `vp_explain_decision` *(read-only; cannot edit, test, or merge)* | **Deterministic:** `skipTestPaths`, source-only `allowedFileExtensions`, neutral cold-start + ledger-measured per-rule ROI (`rule-metrics.json`), decaying `FileOmegaNegativeLearningStore` (`>= 2` rejections / `7d`), pure `decide()`. **Optional LLM:** rationale wording only (`tools: []`). |
+| <img src="apps/city/public/assets/characters/edison/portrait_128.png" alt="Edison" width="38" /><br />**Edison**<br /><img src="apps/city/public/assets/ui/21_role_patrol_atlas.png" alt="FIXER" height="16" /> | [`tirion-fixer.ts`](packages/core/src/tirion-fixer.ts), [`crew-specs.ts`](packages/core/src/crew-specs.ts) | `vp_prepare_wt`, `vp_fix` | **Headless Tirion CLI** (`nvidia/nemotron-3.5-lightning-30b-a3b`) in isolated git worktrees via Omega `SubagentSupervisor` + `LocalSandbox` (`inheritEnv: false`). Rotates **`NVIDIA_API_KEY_1..4+`** circularly before falling back cleanly to local **`Ollama qwen3.5:9b`**. Guarded against non-JS PCRE regexes (`(?>...)`). |
+| <img src="apps/city/public/assets/characters/pythagoras/portrait_128.png" alt="Pythagoras" width="38" /><br />**Pythagoras**<br /><img src="apps/city/public/assets/ui/22_extra_asset_1.png" alt="VERIFIER" height="16" /> | [`test-runner.ts`](packages/gates/src/test-runner.ts), [`gates.ts`](packages/gates/src/gates.ts), [`ci-feedback.ts`](packages/core/src/ci-feedback.ts) | `vp_local_checks`, `vp_sonar_gate`, `vp_synthesize_feedback` | **Deterministic gates:** baseline & post-edit `--network=none` Docker unit tests + lint, `scope_ok` (`<= 40` lines), SonarQube Cloud PR gate + post-PR GitHub Actions CI polling (`maxPrCiRetries: 2`). **Optional LLM:** concise retry feedback digest fed back to Edison. |
+| <img src="apps/city/public/assets/characters/lilith/portrait_128.png" alt="Lilith" width="38" /><br />**Lilith**<br /><img src="apps/city/public/assets/ui/24_extra_asset_3.png" alt="RED TEAM" height="16" /> | [`lilith.ts`](packages/core/src/lilith.ts) | `vp_adversarial_check` | **Pre-push red-team gate inside `vp_local_checks`:** deterministic diff checks for skipped tests, `@ts-ignore`/`eslint-disable`, `eval`, or leaked secrets (`fail` → retries Edison). Subjective Omega audit emits `inconclusive` (routing PR to `needs-human`) instead of hard-blocking passing fixes. |
+| <img src="apps/city/public/assets/characters/york/portrait_128.png" alt="York" width="38" /><br />**York**<br /><img src="apps/city/public/assets/ui/23_extra_asset_2.png" alt="BUDGET" height="16" /> | [`york.ts`](packages/core/src/york.ts) | `vp_decide`, `vp_record` | **Pure deterministic code:** tracks total spend (Edison + optional satellite LLM calls), per-rule cost metrics, `maxUsd` / `maxTirionRuns` / `shiftHours` caps, and manual `kill-switch`. |
+| <img src="apps/city/public/assets/characters/atlas/portrait_128.png" alt="Atlas" width="38" /><br />**Atlas**<br /><img src="apps/city/public/assets/ui/25_extra_asset_4.png" alt="PATROL" height="16" /> | [`daemon.ts`](packages/core/src/daemon.ts), [`github.ts`](packages/gates/src/github.ts) | `vp_commit_push`, `vp_open_pr`, `vp_merge_or_queue`, `vp_patrol_main` | **Pure deterministic code:** pushes only green local diffs, reuses only `open` PRs (`PR #48`), merges under all-green gates, closes rejected PRs + deletes branches, and auto-reverts `main`/`master` commits if post-merge CI turns red. |
 
 ### Monorepo Layout
 
@@ -257,6 +283,14 @@ Run directly from a clean Linux/macOS/WSL2 clone (`Node >= 22.18`, `pnpm 12.18.0
 4. Clone target repo to `.vegapunk/target-repo` and build `vegapunk-target-runner:latest` (`./scripts/test-container.sh .vegapunk/target-repo`).
 
 ### 2. Official Real Pull-the-Plug Test (Rule 7 — Real GitHub, SonarCloud, Docker & Tirion)
+
+<p>
+  <img src="apps/city/public/assets/ui/09_status_live.png" alt="LIVE" height="22" valign="middle" />
+  &nbsp;&rarr;&nbsp;
+  <img src="apps/city/public/assets/ui/status_blackout.png" alt="BLACKOUT - HEARTBEAT STALE" height="22" valign="middle" />
+  &nbsp;&rarr;&nbsp;
+  <img src="apps/city/public/assets/ui/15_status_done.png" alt="LEDGER LOADED / RESUMED" height="22" valign="middle" />
+</p>
 
 > **Important:** Run directly with `pnpm vegapunk shift` (not `watchdog`, which auto-restarts faster than Egghead City's 15s `BLACKOUT` threshold). Real shifts strictly reject `--step-delay-ms` so zero artificial delays are ever injected.
 
@@ -404,7 +438,11 @@ Before switching the main overnight target from `marked` (`105` issues, `2,676` 
 
 <div align="center">
   <br />
-  <img src="apps/city/public/newspaper/stamp-seal.png" alt="Egghead Office Night Shift Verified Seal" width="76" />
+  <img src="apps/city/public/assets/icon.png" alt="Vegapunk 01 Emblem" width="46" valign="middle" />
+  &nbsp;&nbsp;
+  <img src="apps/city/public/newspaper/stamp-seal.png" alt="Egghead Office Night Shift Verified Seal" width="74" valign="middle" />
+  <br /><br />
+  <img src="apps/city/public/assets/ui/brand_vegapunk.png" alt="VEGAPUNK" height="28" valign="middle" />
   <br />
   <sub><b>PUBLISHED BY VEGAPUNK</b> &nbsp;•&nbsp; BUILT WITH TIRION, OMEGA &amp; SONARQUBE CLOUD FOR NIGHT SHIFT (DEC 2026)</sub>
 </div>
