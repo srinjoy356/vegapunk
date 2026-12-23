@@ -249,9 +249,16 @@ scripts/        vegapunk.ts CLI + container build/run helpers
 
 Run directly from a clean Linux/macOS/WSL2 clone (`Node >= 22.18`, `pnpm 12.18.0`):
 
-### Path A: Official Real Pull-the-Plug Test (Rule 7 — Real GitHub, SonarCloud, Docker & Tirion)
+### 1. Live BYOK Setup (Your Own Keys & Controlled Fork)
 
-> **Important:** Run directly with `pnpm vegapunk shift` (not `watchdog`, which auto-restarts faster than Egghead City's 15s `BLACKOUT` threshold, and not `--fake`, which is zero-secret supplementary footage). **Real mode explicitly rejects `--step-delay-ms`.**
+1. `pnpm install --frozen-lockfile && pnpm build`
+2. `cp .env.example .env` and set `NVIDIA_API_KEY` (or `NVIDIA_API_KEY_1..4`), `SONAR_TOKEN`, and a fork-scoped `TARGET_GITHUB_TOKEN` pointing at your fork of `darkreader` imported on SonarCloud.
+3. Run `pnpm vegapunk doctor` (`fullLiveModeReady: true`) and `pnpm vegapunk status --limit 20`.
+4. Clone target repo to `.vegapunk/target-repo` and build `vegapunk-target-runner:latest` (`./scripts/test-container.sh .vegapunk/target-repo`).
+
+### 2. Official Real Pull-the-Plug Test (Rule 7 — Real GitHub, SonarCloud, Docker & Tirion)
+
+> **Important:** Run directly with `pnpm vegapunk shift` (not `watchdog`, which auto-restarts faster than Egghead City's 15s `BLACKOUT` threshold). Real shifts strictly reject `--step-delay-ms` so zero artificial delays are ever injected.
 
 ```bash
 # Terminal 1: Start Egghead City UI at http://localhost:5173
@@ -269,40 +276,11 @@ pnpm vegapunk shift --shift-id plug-live-01 --max-issues 1 --concurrency 1 --pat
 # Inspect Ledger tab: crash_detected -> shift_resumed -> step_retried_after_crash, then verify 1 branch + 1 PR on GitHub
 ```
 
-### Path B: Zero-Secret Supplementary Judge Verification (`--fake` Local)
-
-For judges verifying locally without external API keys:
-
-```bash
-pnpm install --frozen-lockfile && pnpm build
-pnpm vegapunk doctor                       # Verifies judgeFakeModeReady vs BYOK readiness without printing secrets
-pnpm --filter @vegapunk/city dev           # Start Egghead City at http://localhost:5173
-```
-
-```bash
-# Terminal 2: --fake permits --step-delay-ms purely for interactive synthetic walkthroughs
-pnpm vegapunk shift --fake --clean --step-delay-ms 2500 --shift-id judge-plug
-
-# Terminal 3: kill -9 <DAEMON_PID> mid-issue, watch BLACKOUT (~15s), then resume without --clean:
-pnpm vegapunk shift --fake --shift-id judge-plug
-```
-
-Also run the automated multi-boundary `SIGKILL` chaos matrix (verifies mid-flight kill/resume on every superstep):
+Also verify the automated multi-boundary `SIGKILL` chaos matrix (`packages/core/src/kill-resume.test.ts`):
 
 ```bash
 pnpm vitest run packages/core/src/kill-resume.test.ts
 ```
-
-> **Explicit Real vs Synthetic Boundary (`--fake` mode):**
-> - **Real:** Omega `AgentWorkflowRunner` state machine, `.vegapunk/<shiftId>/checkpoints/*.json`, `pid-lock.ts` stale-PID detection, `heartbeat.json` blackout detection, `ledger.jsonl` atomic append/recovery, `YorkGovernor` budgets & `rule-metrics.json`, `VegapunkSatelliteRuntime` allowlists, `FileOmegaNegativeLearningStore`, `generateMorningReport` + `verifyReportHonesty` + SHA-256 `reportHashes`, and Egghead City UI rendering.
-> - **Synthetic (`synthetic: true` tagged on every event):** `createShowcaseFakePorts()` substitutes in-memory GitHub/Sonar/Docker/Tirion ports for `VP-101`..`VP-108` so zero external secrets are needed.
-
-### Path C: Full Live BYOK Setup (With Your Own Keys & Fork)
-
-1. `cp .env.example .env` and set `NVIDIA_API_KEY` (or `NVIDIA_API_KEY_1..4`), `SONAR_TOKEN`, and a fork-scoped `TARGET_GITHUB_TOKEN` pointing at your fork of `darkreader` imported on SonarCloud.
-2. Run `pnpm vegapunk doctor` (`fullLiveModeReady: true`) and `pnpm vegapunk status --limit 20`.
-3. Clone target repo to `.vegapunk/target-repo` and build `vegapunk-target-runner:latest` (`./scripts/test-container.sh .vegapunk/target-repo`).
-4. Run Path A above (`--no-auto-merge` first to preview PRs under `needs-human`, then full auto-merge).
 
 ---
 
