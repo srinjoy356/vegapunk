@@ -781,6 +781,12 @@ describe("scripts/vegapunk CLI", () => {
     expect(metaB.sonarEvidence).toBeNull();
     expect(metaB.satelliteNotes?.york).toContain("Budget protected.");
 
+    const resBoth = runReplayBundleCommand(
+      ["--runs-dir", runsDir, "--out", outDir, "--clean"],
+      work
+    );
+    expect(resBoth.shifts.map((s) => s.id)).toEqual(["run-beta", "run-alpha"]);
+
     // Missing runs directory produces an empty index cleanly
     const missingRes = runReplayBundleCommand(
       ["--runs-dir", join(work, "missing-runs"), "--out", join(work, "empty-out")],

@@ -1,0 +1,108 @@
+{
+  "shiftId": "final-20261223",
+  "hasSynthetic": false,
+  "headline": "Vegapunk Crew Briefing — Shift final-20261223",
+  "estimatedTotalSeconds": 34,
+  "fullText": "Shaka (Dispatch Lead): Shift final-20261223 finished with 26 merged of 50 tried, leaving 21 for human eyes.\nEdison (Workshop Fixer): I shipped 26 green patches across 50 tasks; AaKUUrO25_2nYtjwidjN knocked down the biggest chunk.\nPythagoras (Gate Verifier): Gates blocked 3 fix(es), including AaKUUrPS5_2nYtjwidjd. Sonar measured a 100m delta vs 130m estimated.\nLilith (Red-Team Audit): No auto-merge on risky code: 21 item(s), starting with AaKUUrQ_5_2nYtjwidkd, need your signature.\nYork (Budget Clerk): Budget tally: $25.68 spent across 50 issue(s), averaging $0.99 per merge.\nAtlas (Main Patrol): Zero reverts needed on patrol; watchdog recovered from 1 blackout(s) with no lost ledger state.",
+  "lines": [
+    {
+      "satellite": "shaka",
+      "speakerLabel": "Shaka (Dispatch Lead)",
+      "pitch": 0.94,
+      "rate": 0.97,
+      "text": "Shift final-20261223 finished with 26 merged of 50 tried, leaving 21 for human eyes.",
+      "spokenText": "The night shift finished with 26 merged of 50 tried, leaving 21 for human eyes.",
+      "sourceEventIds": [
+        "final-20261223:shift:shift_started:1",
+        "final-20261223:batch-2:batch_selected:1",
+        "final-20261223:shift:shift_ended:1"
+      ],
+      "durationSecondsEst": 6
+    },
+    {
+      "satellite": "edison",
+      "speakerLabel": "Edison (Workshop Fixer)",
+      "pitch": 1.12,
+      "rate": 1.06,
+      "text": "I shipped 26 green patches across 50 tasks; AaKUUrO25_2nYtjwidjN knocked down the biggest chunk.",
+      "spokenText": "I shipped 26 green patches across 50 tasks; the issue id knocked down the biggest chunk.",
+      "sourceEventIds": [
+        "final-20261223:AaKUUrO25_2nYtjwidjN:record:step_completed:1",
+        "final-20261223:AaKUUrO25_2nYtjwidjN:claim:step_started:1"
+      ],
+      "durationSecondsEst": 6
+    },
+    {
+      "satellite": "pythagoras",
+      "speakerLabel": "Pythagoras (Gate Verifier)",
+      "pitch": 1,
+      "rate": 0.98,
+      "text": "Gates blocked 3 fix(es), including AaKUUrPS5_2nYtjwidjd. Sonar measured a 100m delta vs 130m estimated.",
+      "spokenText": "Gates blocked 3 fixes, including the issue id. Sonar measured a 100m delta vs 130m estimated.",
+      "sourceEventIds": [
+        "final-20261223:AaKUUrPS5_2nYtjwidjd:memory:memory_updated:1",
+        "final-20261223:AaKUUrPS5_2nYtjwidjd:record:step_completed:1",
+        "final-20261223:AaKUUrO25_2nYtjwidjN:record:step_completed:1"
+      ],
+      "durationSecondsEst": 6
+    },
+    {
+      "satellite": "lilith",
+      "speakerLabel": "Lilith (Red-Team Audit)",
+      "pitch": 1.18,
+      "rate": 1.02,
+      "text": "No auto-merge on risky code: 21 item(s), starting with AaKUUrQ_5_2nYtjwidkd, need your signature.",
+      "spokenText": "No auto-merge on risky code: 21 items, starting with the issue id, need your signature.",
+      "sourceEventIds": [
+        "final-20261223:AaKUUrQ_5_2nYtjwidkd:record:step_completed:1",
+        "final-20261223:AaKUUrOx5_2nYtjwidjM:record:step_completed:4",
+        "final-20261223:AaKUUrQ_5_2nYtjwidkd:adversarial_check:gate_result:1"
+      ],
+      "durationSecondsEst": 6
+    },
+    {
+      "satellite": "york",
+      "speakerLabel": "York (Budget Clerk)",
+      "pitch": 0.88,
+      "rate": 0.95,
+      "text": "Budget tally: $25.68 spent across 50 issue(s), averaging $0.99 per merge.",
+      "spokenText": "Budget tally: $25.68 spent across 50 issues, averaging $0.99 per merge.",
+      "sourceEventIds": [
+        "final-20261223:AaKUUrP25_2nYtjwidjy:budget:budget_update:4",
+        "final-20261223:AaKUUrPS5_2nYtjwidjc:budget:budget_update:3",
+        "final-20261223:shift:report_written:1"
+      ],
+      "durationSecondsEst": 4
+    },
+    {
+      "satellite": "atlas",
+      "speakerLabel": "Atlas (Main Patrol)",
+      "pitch": 0.82,
+      "rate": 1,
+      "text": "Zero reverts needed on patrol; watchdog recovered from 1 blackout(s) with no lost ledger state.",
+      "spokenText": "Zero reverts needed on patrol; watchdog recovered from 1 blackout with no lost ledger state.",
+      "sourceEventIds": [
+        "final-20261223:patrol-1:patrol_tick:1",
+        "final-20261223:crash-766:crash_detected:1"
+      ],
+      "durationSecondsEst": 6
+    }
+  ],
+  "allSourceEventIds": [
+    "final-20261223:shift:shift_started:1",
+    "final-20261223:batch-2:batch_selected:1",
+    "final-20261223:shift:shift_ended:1",
+    "final-20261223:AaKUUrO25_2nYtjwidjN:record:step_completed:1",
+    "final-20261223:AaKUUrO25_2nYtjwidjN:claim:step_started:1",
+    "final-20261223:AaKUUrPS5_2nYtjwidjd:memory:memory_updated:1",
+    "final-20261223:AaKUUrPS5_2nYtjwidjd:record:step_completed:1",
+    "final-20261223:AaKUUrQ_5_2nYtjwidkd:record:step_completed:1",
+    "final-20261223:AaKUUrOx5_2nYtjwidjM:record:step_completed:4",
+    "final-20261223:AaKUUrQ_5_2nYtjwidkd:adversarial_check:gate_result:1",
+    "final-20261223:AaKUUrP25_2nYtjwidjy:budget:budget_update:4",
+    "final-20261223:AaKUUrPS5_2nYtjwidjc:budget:budget_update:3",
+    "final-20261223:shift:report_written:1",
+    "final-20261223:patrol-1:patrol_tick:1",
+    "final-20261223:crash-766:crash_detected:1"
+  ]
+}
