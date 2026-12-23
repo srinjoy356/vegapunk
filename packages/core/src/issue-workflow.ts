@@ -1721,11 +1721,23 @@ export async function runOrResumeIssueWorkflow(
         nextNodeIds: existing.checkpoint.nextNodeIds,
       },
     });
-    const savedInput = (existing.checkpoint.state as { input?: unknown }).input ?? input;
+    const rawSavedInput = (existing.checkpoint.state as { input?: unknown }).input;
+    const savedInput =
+      rawSavedInput && typeof rawSavedInput === "object" && !Array.isArray(rawSavedInput)
+        ? {
+            priorState: "QUEUED",
+            initialFeedback: "",
+            ...(rawSavedInput as Record<string, unknown>),
+          }
+        : rawSavedInput ?? input;
     const run = await runner.resume(
       workflow,
       { input: savedInput as JsonValue },
-      { checkpoint: existing.checkpoint }
+      {
+        checkpoint: existing.checkpoint,
+        allowGraphChange: true,
+        allowUnfingerprintedCheckpoint: true,
+      }
     );
     return { run, resumed: true, retriedStep };
   }

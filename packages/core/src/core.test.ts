@@ -2189,4 +2189,70 @@ describe("core: LilithAdversarialGate (adversarial_check)", () => {
     expect(parsedMistakes.maxAttemptSeen).toBeGreaterThanOrEqual(3);
     expect(reconstructIssueFromLedger(ledgerEvents, "PATROL-R1")?.rule).toBe(issue.rule);
   });
+
+  it("resumes an incomplete checkpoint even when its stored workflow graphFingerprint differs", async () => {
+    const dir = makeTempDir("vp-resume-graph-change-");
+    const stateDir = join(dir, "state");
+    const shiftDir = join(dir, "shift");
+    const issue: SonarIssue = {
+      key: "LEGACY-CP-1",
+      rule: "typescript:S1481",
+      type: "CODE_SMELL",
+      severity: "MINOR",
+      file: "src/a.ts",
+      effortMinutes: 5,
+      message: "Remove unused variable",
+    };
+
+    const ports = createFakePorts([issue]);
+    const origFix = ports.fixer.fix.bind(ports.fixer);
+    ports.fixer.fix = async (params) => {
+      if (params.attempt === 1) {
+        throw new Error("Simulated crash mid-fix");
+      }
+      return origFix(params);
+    };
+
+    const daemon1 = new VegapunkDaemon({
+      shiftId: "resume-graph-01",
+      shiftDir,
+      stateDir,
+      policy: { ...TEST_POLICY, concurrency: 1 },
+      ports,
+      synthetic: true,
+      heartbeatIntervalMs: 0,
+      gatePollIntervalMs: 1,
+      patrolTicks: 0,
+    });
+
+    await daemon1.run();
+
+    // Simulate an older pre-PR-#52 checkpoint with a stale graphFingerprint & without priorState/initialFeedback
+    const cpPath = join(stateDir, "checkpoints", `${issue.key}.json`);
+    const saved = JSON.parse(readFileSync(cpPath, "utf8")) as {
+      checkpoint: Record<string, unknown> & { state: { input?: Record<string, unknown> } };
+    };
+    expect(saved.checkpoint.phase).not.toBe("finished");
+    saved.checkpoint.graphFingerprint = "0000000000000000000000000000000000000000000000000000000000000000";
+    if (saved.checkpoint.state?.input) {
+      delete saved.checkpoint.state.input.priorState;
+      delete saved.checkpoint.state.input.initialFeedback;
+    }
+    writeFileSync(cpPath, JSON.stringify(saved, null, 2), "utf8");
+
+    const daemon2 = new VegapunkDaemon({
+      shiftId: "resume-graph-01",
+      shiftDir,
+      stateDir,
+      policy: { ...TEST_POLICY, concurrency: 1 },
+      ports: createFakePorts([issue]),
+      synthetic: true,
+      heartbeatIntervalMs: 0,
+      gatePollIntervalMs: 1,
+      patrolTicks: 0,
+    });
+    const summary = await daemon2.run();
+    expect(summary.resumed).toBe(true);
+    expect(summary.outcomes[0]?.finalState).toBe("MERGED");
+  });
 });
