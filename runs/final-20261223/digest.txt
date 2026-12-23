@@ -1,0 +1,104 @@
+EGGHEAD MORNING GAZETTE - 2026-12-23 - SHIFT final-20261223
+Subject: Vegapunk Night Shift final-20261223: 26/50 merged, 21 need you (-100m measured debt, $25.68)
+
+5-LINE TL;DR:
+1. Outcomes: 26/50 merged, 21 need human review, 3 rejected, 0 rolled back.
+2. Action needed: AaKUUrQ_5_2nYtjwidkd, AaKUUrOx5_2nYtjwidjM, AaKUUrO_5_2nYtjwidjT, AaKUUrO-5_2nYtjwidjS, AaKUUrOQ5_2nYtjwidjC, AaKUUrOs5_2nYtjwidjH, AaKUUrP-5_2nYtjwidj8, AaKUUrP25_2nYtjwidjy, AaKUUrP25_2nYtjwidjz, AaKUUrPa5_2nYtjwidjh, AaKUUrPc5_2nYtjwidjj, AaKUUrPe5_2nYtjwidjl, AaKUUrPg5_2nYtjwidjm, AaKUUrPn5_2nYtjwidjp, AaKUUrQp5_2nYtjwidkO, AaKUUrQp5_2nYtjwidkQ, AaKUUrQu5_2nYtjwidkV, AaKUUrP_5_2nYtjwidj9, AaKUUrPC5_2nYtjwidjU, AaKUUrPJ5_2nYtjwidjZ, AaKUUrQF5_2nYtjwidkA.
+3. Debt & cost: $25.68 spent. Sonar measured delta 100m vs 130m estimated.
+4. Reliability: 6h 3m uptime, 1 crash(es), 2 post-crash step retries.
+5. Incidents: 13 honest incident(s) recorded in the ledger.
+
+HEADLINE NUMBERS:
+- Attempted: 50
+- Merged: 26
+- Needs You: 21
+- Rejected: 3
+- Rolled Back: 0
+- Debt Burned: 130m
+- Cost: $25.68
+- Uptime: 6h 3m
+- Crashes / Retries: 1 / 2
+
+SONARQUBE BEFORE / AFTER:
+- Debt Minutes: 635m -> 535m
+- Bugs: 86 -> 86
+- Vulnerabilities: 2 -> 2
+- Code Smells: 86 -> 66
+- Total Issues: 176 -> 154
+
+CORRECTIONS BOX:
+Merged fixes estimated 130m burned, while SonarQube measured 635m -> 535m (-100m).
+
+NEEDS YOU (21):
+- AaKUUrQ_5_2nYtjwidkd | PR: https://github.com/srinjoy356/darkreader/pull/1 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=1 | Reason: Queued AaKUUrQ_5_2nYtjwidkd for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Mutable exported 'let'…
+- AaKUUrOx5_2nYtjwidjM | PR: https://github.com/srinjoy356/darkreader/pull/44 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=44 | Reason: Queued AaKUUrOx5_2nYtjwidjM for human review: Issue type 'VULNERABILITY' is in policy.neverAutoMerge; requires human approval.
+- AaKUUrO_5_2nYtjwidjT | PR: https://github.com/srinjoy356/darkreader/pull/2 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=2 | Reason: Queued AaKUUrO_5_2nYtjwidjT for human review: adversarial_check: Lilith flagged ambiguous risk: Adversarial review completed.
+- AaKUUrO-5_2nYtjwidjS | PR: https://github.com/srinjoy356/darkreader/pull/3 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=3 | Reason: Queued AaKUUrO-5_2nYtjwidjS for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Label element lacks a…
+- AaKUUrOQ5_2nYtjwidjC | PR: https://github.com/srinjoy356/darkreader/pull/11 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=11 | Reason: Queued AaKUUrOQ5_2nYtjwidjC for human review: adversarial_check: Lilith flagged ambiguous risk: Role is added but interactive support remains incomplete, viola…
+- AaKUUrOs5_2nYtjwidjH | PR: https://github.com/srinjoy356/darkreader/pull/12 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=12 | Reason: Queued AaKUUrOs5_2nYtjwidjH for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Interactive span lacks…
+- AaKUUrP-5_2nYtjwidj8 | PR: https://github.com/srinjoy356/darkreader/pull/48 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=48 | Reason: Queued AaKUUrP-5_2nYtjwidj8 for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Type safety violation:…
+- AaKUUrP25_2nYtjwidjy | PR: https://github.com/srinjoy356/darkreader/pull/49 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=49 | Reason: Queued AaKUUrP25_2nYtjwidjy for human review: adversarial_check: Lilith flagged ambiguous risk: No obvious bug is visible; the change may hide a subtle regress…
+- AaKUUrP25_2nYtjwidjz | PR: https://github.com/srinjoy356/darkreader/pull/16 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=16 | Reason: Queued AaKUUrP25_2nYtjwidjz for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Off‑by‑one error causi…
+- AaKUUrPa5_2nYtjwidjh | PR: https://github.com/srinjoy356/darkreader/pull/21 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=21 | Reason: Queued AaKUUrPa5_2nYtjwidjh for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Missing keyboard activ…
+- AaKUUrPc5_2nYtjwidjj | PR: https://github.com/srinjoy356/darkreader/pull/20 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=20 | Reason: Queued AaKUUrPc5_2nYtjwidjj for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Missing e.preventDefau…
+- AaKUUrPe5_2nYtjwidjl | PR: https://github.com/srinjoy356/darkreader/pull/24 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=24 | Reason: Queued AaKUUrPe5_2nYtjwidjl for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Interactive span lacks…
+- AaKUUrPg5_2nYtjwidjm | PR: https://github.com/srinjoy356/darkreader/pull/23 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=23 | Reason: Queued AaKUUrPg5_2nYtjwidjm for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Slider lacks keyboard…
+- AaKUUrPn5_2nYtjwidjp | PR: https://github.com/srinjoy356/darkreader/pull/25 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=25 | Reason: Queued AaKUUrPn5_2nYtjwidjp for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Typo changing onclick…
+- AaKUUrQp5_2nYtjwidkO | PR: https://github.com/srinjoy356/darkreader/pull/35 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=35 | Reason: Queued AaKUUrQp5_2nYtjwidkO for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): TypeError when non‑Pro…
+- AaKUUrQp5_2nYtjwidkQ | PR: https://github.com/srinjoy356/darkreader/pull/36 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=36 | Reason: Queued AaKUUrQp5_2nYtjwidkQ for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Calling .then on a non…
+- AaKUUrQu5_2nYtjwidkV | PR: https://github.com/srinjoy356/darkreader/pull/38 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=38 | Reason: Queued AaKUUrQu5_2nYtjwidkV for human review: sonar_pr_gate: SonarQube PR quality gate status is PENDING; issue_resolved: Could not confirm AaKUUrQu5_2nYtjwidk…
+- AaKUUrP_5_2nYtjwidj9 | PR: https://github.com/srinjoy356/darkreader/pull/42 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=42 | Reason: Queued AaKUUrP_5_2nYtjwidj9 for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Potential runtime erro…
+- AaKUUrPC5_2nYtjwidjU | PR: https://github.com/srinjoy356/darkreader/pull/40 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=40 | Reason: Queued AaKUUrPC5_2nYtjwidjU for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Regex now stops at the…
+- AaKUUrPJ5_2nYtjwidjZ | PR: https://github.com/srinjoy356/darkreader/pull/41 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=41 | Reason: Queued AaKUUrPJ5_2nYtjwidjZ for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Logic regression: new…
+- AaKUUrQF5_2nYtjwidkA | PR: https://github.com/srinjoy356/darkreader/pull/43 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=43 | Reason: Queued AaKUUrQF5_2nYtjwidkA for human review: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): toFixed now incorrectl…
+
+MERGED UNDER GREEN GATES (26):
+- AaKUUrO25_2nYtjwidjN | PR: https://github.com/srinjoy356/darkreader/pull/4 | Commit: cca4aa6055 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=4 | Debt: 5m
+- AaKUUrO45_2nYtjwidjO | PR: https://github.com/srinjoy356/darkreader/pull/5 | Commit: a8b917a46b | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=5 | Debt: 5m
+- AaKUUrO75_2nYtjwidjP | PR: https://github.com/srinjoy356/darkreader/pull/8 | Commit: cb7cf57a06 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=8 | Debt: 5m
+- AaKUUrO85_2nYtjwidjQ | PR: https://github.com/srinjoy356/darkreader/pull/6 | Commit: 1eb52137bc | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=6 | Debt: 5m
+- AaKUUrOn5_2nYtjwidjD | PR: https://github.com/srinjoy356/darkreader/pull/7 | Commit: 0d91d6c199 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=7 | Debt: 5m
+- AaKUUrOo5_2nYtjwidjE | PR: https://github.com/srinjoy356/darkreader/pull/9 | Commit: a74dcf5288 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=9 | Debt: 5m
+- AaKUUrOp5_2nYtjwidjG | PR: https://github.com/srinjoy356/darkreader/pull/10 | Commit: d776566fe3 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=10 | Debt: 5m
+- AaKUUrOs5_2nYtjwidjI | PR: https://github.com/srinjoy356/darkreader/pull/45 | Commit: 2f69d91b47 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=45 | Debt: 5m
+- AaKUUrOu5_2nYtjwidjK | PR: https://github.com/srinjoy356/darkreader/pull/46 | Commit: 339c8cd317 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=46 | Debt: 5m
+- AaKUUrOw5_2nYtjwidjL | PR: https://github.com/srinjoy356/darkreader/pull/47 | Commit: 08d85c3b0e | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=47 | Debt: 5m
+- AaKUUrP25_2nYtjwidj0 | PR: https://github.com/srinjoy356/darkreader/pull/15 | Commit: 99b5759504 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=15 | Debt: 5m
+- AaKUUrPQ5_2nYtjwidjb | PR: https://github.com/srinjoy356/darkreader/pull/17 | Commit: 5d8a456ad5 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=17 | Debt: 5m
+- AaKUUrPY5_2nYtjwidjg | PR: https://github.com/srinjoy356/darkreader/pull/18 | Commit: 85a7b1e1b4 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=18 | Debt: 5m
+- AaKUUrPa5_2nYtjwidji | PR: https://github.com/srinjoy356/darkreader/pull/19 | Commit: f85567078a | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=19 | Debt: 5m
+- AaKUUrPc5_2nYtjwidjk | PR: https://github.com/srinjoy356/darkreader/pull/22 | Commit: 56980d0820 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=22 | Debt: 5m
+- AaKUUrPo5_2nYtjwidjq | PR: https://github.com/srinjoy356/darkreader/pull/26 | Commit: e37acc43ba | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=26 | Debt: 5m
+- AaKUUrPS5_2nYtjwidjc | PR: https://github.com/srinjoy356/darkreader/pull/50 | Commit: 7449d4cd7e | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=50 | Debt: 5m
+- AaKUUrPV5_2nYtjwidje | PR: https://github.com/srinjoy356/darkreader/pull/28 | Commit: 11f7283121 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=28 | Debt: 5m
+- AaKUUrP75_2nYtjwidj6 | PR: https://github.com/srinjoy356/darkreader/pull/29 | Commit: 3e0d0836e4 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=29 | Debt: 5m
+- AaKUUrPy5_2nYtjwidju | PR: https://github.com/srinjoy356/darkreader/pull/30 | Commit: adc9a06a19 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=30 | Debt: 5m
+- AaKUUrPy5_2nYtjwidjv | PR: https://github.com/srinjoy356/darkreader/pull/31 | Commit: 2fef23f3f5 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=31 | Debt: 5m
+- AaKUUrQF5_2nYtjwidkC | PR: https://github.com/srinjoy356/darkreader/pull/32 | Commit: b58f5ddf17 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=32 | Debt: 5m
+- AaKUUrQF5_2nYtjwidkD | PR: https://github.com/srinjoy356/darkreader/pull/33 | Commit: d9aba74cf6 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=33 | Debt: 5m
+- AaKUUrQh5_2nYtjwidkI | PR: https://github.com/srinjoy356/darkreader/pull/34 | Commit: 9c9d306b70 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=34 | Debt: 5m
+- AaKUUrQu5_2nYtjwidkU | PR: https://github.com/srinjoy356/darkreader/pull/37 | Commit: f30834ea24 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=37 | Debt: 5m
+- AaKUUrQx5_2nYtjwidkY | PR: https://github.com/srinjoy356/darkreader/pull/39 | Commit: 5e38a614f7 | Sonar: https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=39 | Debt: 5m
+
+WHAT WENT WRONG (13):
+- [REJECTED] AaKUUrOx5_2nYtjwidjM (2026-12-23T04:28:29+05:30): Rejected AaKUUrOx5_2nYtjwidjM: tests_green: Tests failed (1 failed after edit vs 0 before)
+- [REJECTED] AaKUUrOu5_2nYtjwidjK (2026-12-23T04:56:50+05:30): Rejected AaKUUrOu5_2nYtjwidjK: sonar_pr_gate: SonarQube PR quality gate is ERROR; issue_resolved: Introduced new SonarQube issues: AaKWGXqB9wXe4TtrILQ7
+- [REJECTED] AaKUUrOw5_2nYtjwidjL (2026-12-23T04:59:38+05:30): Rejected AaKUUrOw5_2nYtjwidjL: sonar_pr_gate: SonarQube PR quality gate is ERROR
+- [REJECTED] AaKUUrOs5_2nYtjwidjI (2026-12-23T05:03:28+05:30): Rejected AaKUUrOs5_2nYtjwidjI: tests_green: Tests failed (1 failed after edit vs 0 before)
+- [REJECTED] AaKUUrP-5_2nYtjwidj8 (2026-12-23T05:12:57+05:30): Rejected AaKUUrP-5_2nYtjwidj8: tests_green: Tests failed (1 failed after edit vs 0 before); scope_ok: Modified unexpected file(s) outside src/utils/promise-bar…
+- [CRASH] SHIFT (2026-12-23T05:57:17+05:30): Detected stale PID lock (previous PID 44732); recovering shift
+- [STEP_RETRIED] AaKUUrP25_2nYtjwidjy (2026-12-23T05:57:18+05:30): Picked up AaKUUrP25_2nYtjwidjy at step fix (superstep 3) after crash
+- [REJECTED] AaKUUrP25_2nYtjwidjy (2026-12-23T06:24:20+05:30): Rejected AaKUUrP25_2nYtjwidjy: tests_green: Tests failed (1 failed after edit vs 0 before); scope_ok: Changed 241 lines, exceeding policy.maxChangedLines (40)
+- [STEP_RETRIED] AaKUUrP25_2nYtjwidjz (2026-12-23T06:24:21+05:30): Picked up AaKUUrP25_2nYtjwidjz at step fix (superstep 3) after crash
+- [REJECTED] AaKUUrPS5_2nYtjwidjc (2026-12-23T07:22:22+05:30): Rejected AaKUUrPS5_2nYtjwidjc: sonar_pr_gate: SonarQube PR quality gate is ERROR; issue_resolved: Introduced new SonarQube issues: AaKYmHJy35fOjAPF4NHt
+- [REJECTED] AaKUUrPS5_2nYtjwidjd (2026-12-23T07:26:46+05:30): Rejected AaKUUrPS5_2nYtjwidjd: tests_green: Tests failed (1 failed after edit vs 0 before)
+- [REJECTED] AaKUUrPY5_2nYtjwidjf (2026-12-23T07:42:49+05:30): Rejected AaKUUrPY5_2nYtjwidjf: tests_green: Tests failed (1 failed after edit vs 0 before)
+- [REJECTED] AaKUUrQ55_2nYtjwidkb (2026-12-23T09:03:11+05:30): Rejected AaKUUrQ55_2nYtjwidkb: tests_green: Tests failed (1 failed after edit vs 0 before); scope_ok: Changed 137 lines, exceeding policy.maxChangedLines (40)
+
+SATELLITE ONE-LINERS:
+- SHAKA: Triaged 50 issues; 26 cleared all evidence gates and 21 await your review.
+- EDISON: Dispatched Tirion fixes in isolated worktrees across 50 issues.
+- PYTHAGORAS: Verified tests and SonarQube PR gates; rejected 3 fix(es) that failed checks.
+- LILITH: Perimeter & security policy enforced (21 sensitive item(s) held for human sign-off).
+- YORK: Shift spend tracked at $25.68 with 130m of tech debt burned.
+- ATLAS: Patrolled main post-merge; executed 0 rollback(s).

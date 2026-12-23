@@ -1739,6 +1739,24 @@ function extractReportSatelliteNotes(reportPath: string): Record<string, string>
   return Object.keys(notes).length > 0 ? notes : null;
 }
 
+/** Returns the epoch ms of the latest valid event timestamp in a JSONL ledger, or null. */
+export function extractLastEventTimestampMs(jsonlPath: string): number | null {
+  if (!existsSync(jsonlPath)) return null;
+  const lines = readFileSync(jsonlPath, "utf8").split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const trimmed = lines[i]?.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as { ts?: unknown };
+      const ms = typeof parsed.ts === "string" ? Date.parse(parsed.ts) : Number.NaN;
+      if (!Number.isNaN(ms)) return ms;
+    } catch {
+      // Skip malformed trailing line
+    }
+  }
+  return null;
+}
+
 export interface ReplayBundleShiftEntry {
   id: string;
   source: "runs" | "fixtures";
@@ -1804,6 +1822,7 @@ export function runReplayBundleCommand(
     );
 
     const st = statSync(sourceLedger);
+    const sortEpochMs = extractLastEventTimestampMs(targetJsonl) ?? st.mtimeMs;
     const hasHeartbeat =
       existsSync(join(repoRoot, ".vegapunk", entry.name, "heartbeat.json")) ||
       existsSync(join(repoRoot, ".vegapunk", "heartbeat.json"));
@@ -1811,8 +1830,8 @@ export function runReplayBundleCommand(
       id: entry.name,
       source: "runs",
       eventCount: scrubbed.eventsWritten,
-      updatedAt: new Date(st.mtimeMs).toISOString(),
-      mtimeMs: st.mtimeMs,
+      updatedAt: new Date(sortEpochMs).toISOString(),
+      mtimeMs: sortEpochMs,
       hasHeartbeat,
       hasReport: existsSync(join(dir, "report.md")) || existsSync(join(dir, "report.html")),
       hasSonarEvidence: Boolean(before || after),

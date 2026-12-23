@@ -1,0 +1,213 @@
+# Vegapunk Morning Report — Shift `final-20261223`
+
+## Headline Numbers
+- **Attempted:** 50
+- **Merged (evidence-gated):** 26
+- **Needs You:** 21
+- **Rejected by Verifier:** 3
+- **Rolled Back:** 0
+- **Crashes / Retries:** 1 / 2
+- **Tech Debt Burned:** 130m
+- **Cost:** $25.68
+- **Uptime:** 6h 3m 40s
+
+## SonarQube Before / After Evidence
+Project: `srinjoy356_darkreader`
+| Metric | Before | After | Delta |
+| --- | ---: | ---: | ---: |
+| Open Issues (Total) | 176 | 154 | -22 |
+| Bugs | 86 | 86 | 0 |
+| Vulnerabilities | 2 | 2 | 0 |
+| Code Smells | 86 | 66 | -20 |
+| Tech Debt | 635m | 535m | -100m |
+
+## Needs You
+- **AaKUUrQ_5_2nYtjwidkd** (rule:`typescript:S6861` | CRITICAL CODE_SMELL | file:`src/inject/utils/dom.ts` | attempts:2 | cost:$0.31) — [PR](https://github.com/srinjoy356/darkreader/pull/1) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=1) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Mutable exported 'let' binding allows external reassignment of isDOMReady, breaking addDOMReadyListener logic and creating a security/reliability vulnerability
+  - Sonar issue: Exporting mutable 'let' binding, use 'const' instead.
+  - Triage rationale: The PR satisfies all automated gates (tests, scope, Sonar, CI) but the adversarial check is inconclusive and flags a potential security/reliability risk from the mutable exported let binding, requiring human review.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrQ_5_2nYtjwidkd --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrOx5_2nYtjwidjM** (rule:`typescript:S5852` | CRITICAL VULNERABILITY | file:`src/ui/popup/components/site-list-settings/index.tsx` | attempts:4 | cost:$4.83) — [PR](https://github.com/srinjoy356/darkreader/pull/44) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=44) | tests:1/1→1/1
+  - Why held: Issue type 'VULNERABILITY' is in policy.neverAutoMerge; requires human approval.
+  - Sonar issue: Fix this regular expression that is vulnerable to exponential backtracking, as it can lead to denial of service.
+  - Triage rationale: The PR addresses a critical vulnerability that policy classifies as never‑auto‑merge, so human approval is required despite all automated gates passing. Consequently, the fixed decision is NEEDS_HUMAN.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrOx5_2nYtjwidjM --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrO_5_2nYtjwidjT** (rule:`typescript:S6853` | MAJOR CODE_SMELL | file:`src/ui/popup/main-page/theme-group.tsx` | attempts:3 | cost:$1.62) — [PR](https://github.com/srinjoy356/darkreader/pull/2) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=2) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith flagged ambiguous risk: Adversarial review completed.
+  - Sonar issue: A form label must be associated with a control.
+  - Triage rationale: All automated gates passed, but the adversarial check remains inconclusive due to flagged ambiguous risk, so the merge decision is marked NEEDS_HUMAN for manual review.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrO_5_2nYtjwidjT --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrO-5_2nYtjwidjS** (rule:`typescript:S6853` | MAJOR CODE_SMELL | file:`src/ui/popup/body/index.tsx` | attempts:1 | cost:$0.10) — [PR](https://github.com/srinjoy356/darkreader/pull/3) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=3) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Label element lacks a 'for' attribute to associate it with the hidden input, violating accessibility requirements
+  - Sonar issue: A form label must be associated with a control.
+  - Triage rationale: The PR introduces an accessibility violation—a form label lacks a 'for' attribute to associate with its hidden input, as flagged by an inconclusive red‑team check—so a human review is required. Consequently, the fixed decision is NEEDS_HUM…
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrO-5_2nYtjwidjS --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrOQ5_2nYtjwidjC** (rule:`typescript:S6848` | MAJOR CODE_SMELL | file:`src/ui/popup/components/body.tsx` | attempts:2 | cost:$1.05) — [PR](https://github.com/srinjoy356/darkreader/pull/11) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=11) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith flagged ambiguous risk: Role is added but interactive support remains incomplete, violating the accessibility requirement.
+  - Sonar issue: Avoid non-native interactive elements. If using native HTML is not possible, add an appropriate role and support for tabbing, mouse, keyboard, and touch inputs to an interactive content element.
+  - Triage rationale: The PR adds a role but leaves interactive support incomplete, as highlighted by the inconclusive adversarial check, so human review is required to address the accessibility shortfall.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrOQ5_2nYtjwidjC --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrOs5_2nYtjwidjH** (rule:`typescript:S6848` | MAJOR CODE_SMELL | file:`src/ui/popup/components/header/index.tsx` | attempts:1 | cost:$0.64) — [PR](https://github.com/srinjoy356/darkreader/pull/12) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=12) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Interactive span lacks keyboard activation (Enter/Space) handling, violating the requirement to support keyboard inputs
+  - Sonar issue: Avoid non-native interactive elements. If using native HTML is not possible, add an appropriate role and support for tabbing, mouse, keyboard, and touch inputs to an interactive content element.
+  - Triage rationale: The PR introduces a keyboard‑accessibility gap—an interactive <span> lacks Enter/Space activation handling—flagged by the Lilith red‑team adversarial check, which remains inconclusive and requires human review despite all other gates passi…
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrOs5_2nYtjwidjH --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrP-5_2nYtjwidj8** (rule:`typescript:S6671` | MAJOR CODE_SMELL | file:`src/utils/promise-barrier.ts` | attempts:4 | cost:$1.05) — [PR](https://github.com/srinjoy356/darkreader/pull/48) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=48) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Type safety violation: casting REJECTION to Error may cause runtime TypeError if reason is not an Error; Breaks the generic PromiseBarrier contract by forcing rejection reasons to be Errors; Potential silent error swallowing replaced by explicit runtime error
+  - Sonar issue: Expected the Promise rejection reason to be an Error.
+  - Triage rationale: All automated gates (tests, scope, sonar, CI) pass, but the adversarial_check is inconclusive and flags a type‑safety risk from casting REJECTION to Error. Consequently, the merge decision is marked NEEDS_HUMAN for manual review.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrP-5_2nYtjwidj8 --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrP25_2nYtjwidjy** (rule:`typescript:S2310` | MAJOR CODE_SMELL | file:`src/utils/text.ts` | attempts:4 | cost:$4.16) — [PR](https://github.com/srinjoy356/darkreader/pull/49) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=49) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith flagged ambiguous risk: No obvious bug is visible; the change may hide a subtle regression.
+  - Sonar issue: Remove this assignment of "i".
+  - Triage rationale: All automated gates pass, but the adversarial check is inconclusive because the change may hide a subtle regression, so human review is required.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrP25_2nYtjwidjy --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrP25_2nYtjwidjz** (rule:`typescript:S2310` | MAJOR CODE_SMELL | file:`src/utils/text.ts` | attempts:1 | cost:$0.24) — [PR](https://github.com/srinjoy356/darkreader/pull/16) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=16) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Off‑by‑one error causing incorrect token matching when delimiters have length > 1; Altered index advancement may lead to premature loop exit or wrong range calculation
+  - Sonar issue: Remove this assignment of "i".
+  - Triage rationale: The PR satisfies all automated gates (tests, scope, Sonar, issue resolution) but the adversarial check flags an unvalidated off‑by‑one risk that requires human review, so the decision is NEEDS_HUMAN.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrP25_2nYtjwidjz --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrPa5_2nYtjwidjh** (rule:`typescript:S6848` | MAJOR CODE_SMELL | file:`src/ui/controls/color-picker/hsb-picker.tsx` | attempts:2 | cost:$1.51) — [PR](https://github.com/srinjoy356/darkreader/pull/21) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=21) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Missing keyboard activation (keydown/keyup) handlers for role="button", violating accessible interactive element requirements; Potential focus management issues due to tabIndex without proper ARIA attributes; Incomplete support for mouse, keyboard, and touch interacti…
+  - Sonar issue: Avoid non-native interactive elements. If using native HTML is not possible, add an appropriate role and support for tabbing, mouse, keyboard, and touch inputs to an interactive content element.
+  - Triage rationale: The PR satisfies all passing gates (tests_green, scope_ok, sonar_pr_gate, issue_resolved) but the adversarial_check is inconclusive and flags a potential accessibility risk requiring human review, resulting in a NEEDS_HUMAN decision.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrPa5_2nYtjwidjh --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrPc5_2nYtjwidjj** (rule:`typescript:S6848` | MAJOR CODE_SMELL | file:`src/ui/controls/toggle/index.tsx` | attempts:1 | cost:$0.42) — [PR](https://github.com/srinjoy356/darkreader/pull/20) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=20) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Missing e.preventDefault() in onKeyDown causes page scroll when Space is pressed, leading to unintended UI behavior; Potential focus outline not provided, but accessibility is otherwise addressed
+  - Sonar issue: Avoid non-native interactive elements. If using native HTML is not possible, add an appropriate role and support for tabbing, mouse, keyboard, and touch inputs to an interactive content element.
+  - Triage rationale: The PR satisfies all automated gates (tests, scope, Sonar, CI) but the adversarial check flags a potential risk—missing e.preventDefault() in onKeyDown that could cause unintended page scroll—making the decision inconclusive and requiring …
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrPc5_2nYtjwidjj --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrPe5_2nYtjwidjl** (rule:`typescript:S6848` | MAJOR CODE_SMELL | file:`src/ui/controls/select/index.tsx` | attempts:2 | cost:$3.33) — [PR](https://github.com/srinjoy356/darkreader/pull/24) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=24) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Interactive span lacks required keyboard event handlers (e.g., onKeyDown/Enter) for full tabbing support; Non‑semantic element used as interactive control without proper ARIA role implementation; Potential accessibility violation due to incomplete keyboard and mouse i…
+  - Sonar issue: Avoid non-native interactive elements. If using native HTML is not possible, add an appropriate role and support for tabbing, mouse, keyboard, and touch inputs to an interactive content element.
+  - Triage rationale: The PR introduces a non‑semantic interactive span lacking required keyboard event handlers and ARIA role implementation, which creates an accessibility risk that cannot be confirmed or resolved automatically despite passing tests and CI ch…
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrPe5_2nYtjwidjl --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrPg5_2nYtjwidjm** (rule:`typescript:S6848` | MAJOR CODE_SMELL | file:`src/ui/controls/slider/index.tsx` | attempts:1 | cost:$1.22) — [PR](https://github.com/srinjoy356/darkreader/pull/23) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=23) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Slider lacks keyboard navigation (arrow keys, Home/End, PageUp/Down) despite added role and tabIndex; Focus management may be incomplete, leading to inaccessible interactive behavior
+  - Sonar issue: Avoid non-native interactive elements. If using native HTML is not possible, add an appropriate role and support for tabbing, mouse, keyboard, and touch inputs to an interactive content element.
+  - Triage rationale: The PR satisfies all automated gates (tests, scope, Sonar, CI) but the adversarial check flags incomplete keyboard navigation and focus management, indicating a human review is required to resolve the accessibility issue.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrPg5_2nYtjwidjm --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrPn5_2nYtjwidjp** (rule:`typescript:S6848` | MAJOR CODE_SMELL | file:`src/ui/controls/multi-switch/index.tsx` | attempts:1 | cost:$0.54) — [PR](https://github.com/srinjoy356/darkreader/pull/25) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=25) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Typo changing onclick to onClick breaks click handling (logic regression); Potential incomplete keyboard support despite added role and tabIndex
+  - Sonar issue: Avoid non-native interactive elements. If using native HTML is not possible, add an appropriate role and support for tabbing, mouse, keyboard, and touch inputs to an interactive content element.
+  - Triage rationale: All automated gates (tests, scope, Sonar, CI) passed, but the adversarial check is inconclusive and flags a typo that could cause a logic regression and incomplete keyboard support, indicating a human review is required. Consequently, the …
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrPn5_2nYtjwidjp --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrQp5_2nYtjwidkO** (rule:`typescript:S6544` | MAJOR BUG | file:`src/inject/dynamic-theme/stylesheet-proxy.ts` | attempts:1 | cost:$0.39) — [PR](https://github.com/srinjoy356/darkreader/pull/35) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=35) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): TypeError when non‑Promise truthy value is passed to reportSheetChangeAsync, causing .then to be undefined; Silent failure or crash in style sheet change handling, leading to missing UI updates
+  - Sonar issue: Expected non-Promise value in a boolean conditional.
+  - Triage rationale: The PR passes all automated gates (tests, scope, Sonar, CI) but the adversarial‑check flag raises a potential TypeError risk in the boolean conditional, making human review necessary to confirm the fix. Hence the decision is NEEDS_HUMAN.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrQp5_2nYtjwidkO --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrQp5_2nYtjwidkQ** (rule:`typescript:S6544` | MAJOR BUG | file:`src/inject/dynamic-theme/stylesheet-proxy.ts` | attempts:1 | cost:$0.33) — [PR](https://github.com/srinjoy356/darkreader/pull/36) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=36) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Calling .then on a non‑Promise truthy value throws TypeError at runtime; Loss of type safety leads to silent failures or crashes when the conditional is true for non‑Promise values
+  - Sonar issue: Expected non-Promise value in a boolean conditional.
+  - Triage rationale: The PR passes all automated gates (tests, scope, Sonar, CI) but the adversarial‑check flag raises a concrete type‑safety risk that requires human review, so the deterministic decision is NEEDS_HUMAN.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrQp5_2nYtjwidkQ --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrQu5_2nYtjwidkV** (rule:`typescript:S6671` | MAJOR CODE_SMELL | file:`src/inject/dynamic-theme/style-manager.ts` | attempts:1 | cost:$0.31) — [PR](https://github.com/srinjoy356/darkreader/pull/38) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=38) | tests:1/1→1/1
+  - Why held: sonar_pr_gate: SonarQube PR quality gate status is PENDING; issue_resolved: Could not confirm AaKUUrQu5_2nYtjwidkV resolution on PR #38
+  - Sonar issue: Expected the Promise rejection reason to be an Error.
+  - Triage rationale: Although the tests, scope, and adversarial checks passed, the SonarQube quality gate is still pending and the issue resolution status is inconclusive, so a human review is required.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrQu5_2nYtjwidkV --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrP_5_2nYtjwidj9** (rule:`typescript:S2245` | MAJOR VULNERABILITY | file:`src/utils/uid.ts` | attempts:1 | cost:$0.51) — [PR](https://github.com/srinjoy356/darkreader/pull/42) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=42) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Potential runtime error if 'getRandomValues' is missing despite 'randomUUID' existing; No fallback for environments where crypto is unavailable, causing the function to throw; Loss of graceful degradation previously provided by Math.random fallback
+  - Sonar issue: Make sure that using this pseudorandom number generator is safe here.
+  - Triage rationale: The PR satisfies all automated gates, but the adversarial check is inconclusive because it highlights a potential runtime error when getRandomValues is unavailable, requiring human review to assess the risk and implement a graceful fallbac…
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrP_5_2nYtjwidj9 --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrPC5_2nYtjwidjU** (rule:`typescript:S8786` | MAJOR CODE_SMELL | file:`src/ui/popup/index.tsx` | attempts:1 | cost:$0.11) — [PR](https://github.com/srinjoy356/darkreader/pull/40) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=40) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Regex now stops at the first '?' and leaves subsequent query parameters unchanged, causing incomplete cache‑busting for URLs with multiple '?' segments; Potential functional regression in popup behavior when query strings contain encoded '?' characters
+  - Sonar issue: Simplify this regular expression to reduce its runtime, as it has super-linear performance due to backtracking.
+  - Triage rationale: The PR satisfies all automated gates (tests, scope, Sonar, CI) but the adversarial_check flag raises a concrete risk of incomplete cache‑busting and functional regression, which is marked inconclusive and therefore requires human review. H…
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrPC5_2nYtjwidjU --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrPJ5_2nYtjwidjZ** (rule:`typescript:S8786` | MAJOR CODE_SMELL | file:`src/ui/options/index.tsx` | attempts:1 | cost:$0.10) — [PR](https://github.com/srinjoy356/darkreader/pull/41) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=41) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): Logic regression: new regex stops at first '?' after initial '?', so URLs with multiple '?' characters will retain trailing query parts, leading to malformed stylesheet URLs and broken cache busting.
+  - Sonar issue: Simplify this regular expression to reduce its runtime, as it has super-linear performance due to backtracking.
+  - Triage rationale: The PR passes all automated gates (tests, scope, Sonar, CI) but the adversarial_check is inconclusive and flags a logic regression that could cause malformed URLs and broken cache busting, necessitating human review.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrPJ5_2nYtjwidjZ --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+- **AaKUUrQF5_2nYtjwidkA** (rule:`typescript:S8786` | MAJOR CODE_SMELL | file:`src/utils/color.ts` | attempts:1 | cost:$0.22) — [PR](https://github.com/srinjoy356/darkreader/pull/43) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=43) | tests:1/1→1/1
+  - Why held: adversarial_check: Lilith red-team opinion flagged potential risk (requires human review): toFixed now incorrectly strips all decimal digits when trailing zeros are present (e.g., "12.3400" becomes "12" instead of "12.34") due to wrong condition comparing trailingZerosCount with fixed.length - dot - 1
+  - Sonar issue: Simplify this regular expression to reduce its runtime, as it has super-linear performance due to backtracking.
+  - Triage rationale: The PR satisfies all automated gates (tests, scope, Sonar, CI) but the adversarial check is inconclusive due to a potential bug where `toFixed` incorrectly strips trailing decimal digits, necessitating human review before merging.
+  - Next step: Review the PR diff, then approve with `pnpm vegapunk approve --issue AaKUUrQF5_2nYtjwidkA --shift-id final-20261223` (or click Approve in Egghead City / Slack).
+
+## WHAT WENT WRONG
+- **[REJECTED]** `2026-12-23T04:28:29+05:30` (AaKUUrOx5_2nYtjwidjM) [rule:`typescript:S5852` | CRITICAL VULNERABILITY | file:`src/ui/popup/components/site-list-settings/index.tsx` | attempts:4 | cost:$4.83] (`final-20261223:AaKUUrOx5_2nYtjwidjM:issue_rejected:1`)
+  - Cause: tests_green: Tests failed (1 failed after edit vs 0 before)
+  - Reference: [PR](https://github.com/srinjoy356/darkreader/pull/44) · branch `vegapunk/AaKUUrOx5_2nYtjwidjM`
+  - Triage note: The PR addresses a critical vulnerability that policy classifies as never‑auto‑merge, so human approval is required despite all automated gates passing. Consequently, the fixed decision is NEEDS_HUMAN.
+- **[REJECTED]** `2026-12-23T04:56:50+05:30` (AaKUUrOu5_2nYtjwidjK) [rule:`typescript:S6852` | MAJOR CODE_SMELL | file:`src/ui/popup/components/header/more-toggle-settings.tsx` | attempts:2 | cost:$0.33] (`final-20261223:AaKUUrOu5_2nYtjwidjK:issue_rejected:1`)
+  - Cause: sonar_pr_gate: SonarQube PR quality gate is ERROR; issue_resolved: Introduced new SonarQube issues: AaKWGXqB9wXe4TtrILQ7
+  - Reference: [PR](https://github.com/srinjoy356/darkreader/pull/46) · branch `vegapunk/AaKUUrOu5_2nYtjwidjK`
+  - Triage note: The PR is rejected because the mandatory SonarQube PR quality gate failed (ERROR) and introduced new SonarQube issues, overriding the passing tests, scope, adversarial check, and CI checks.
+- **[REJECTED]** `2026-12-23T04:59:38+05:30` (AaKUUrOw5_2nYtjwidjL) [rule:`typescript:S6852` | MAJOR CODE_SMELL | file:`src/ui/popup/components/header/more-site-settings.tsx` | attempts:2 | cost:$0.23] (`final-20261223:AaKUUrOw5_2nYtjwidjL:issue_rejected:1`)
+  - Cause: sonar_pr_gate: SonarQube PR quality gate is ERROR
+  - Reference: [PR](https://github.com/srinjoy356/darkreader/pull/47) · branch `vegapunk/AaKUUrOw5_2nYtjwidjL`
+  - Triage note: The PR is rejected because the required SonarQube PR quality gate reports an ERROR, which is a definitive failure; despite passing tests, scope, adversarial, CI checks, and an inconclusive issue‑resolution status, a failed mandatory gate p…
+- **[REJECTED]** `2026-12-23T05:03:28+05:30` (AaKUUrOs5_2nYtjwidjI) [rule:`typescript:S6848` | MAJOR CODE_SMELL | file:`src/ui/popup/components/header/index.tsx` | attempts:5 | cost:$3.29] (`final-20261223:AaKUUrOs5_2nYtjwidjI:issue_rejected:1`)
+  - Cause: tests_green: Tests failed (1 failed after edit vs 0 before)
+  - Reference: [PR](https://github.com/srinjoy356/darkreader/pull/45) · branch `vegapunk/AaKUUrOs5_2nYtjwidjI`
+  - Triage note: The PR is rejected because the tests_green gate failed (one test failed after the edit), indicating the change does not meet the required quality criteria.
+- **[REJECTED]** `2026-12-23T05:12:57+05:30` (AaKUUrP-5_2nYtjwidj8) [rule:`typescript:S6671` | MAJOR CODE_SMELL | file:`src/utils/promise-barrier.ts` | attempts:4 | cost:$1.05] (`final-20261223:AaKUUrP-5_2nYtjwidj8:issue_rejected:1`)
+  - Cause: tests_green: Tests failed (1 failed after edit vs 0 before); scope_ok: Modified unexpected file(s) outside src/utils/promise-barrier.ts: tests/unit/utils/promise-barrier.tests.ts
+  - Reference: [PR](https://github.com/srinjoy356/darkreader/pull/48) · branch `vegapunk/AaKUUrP-5_2nYtjwidj8`
+  - Triage note: All automated gates (tests, scope, sonar, CI) pass, but the adversarial_check is inconclusive and flags a type‑safety risk from casting REJECTION to Error. Consequently, the merge decision is marked NEEDS_HUMAN for manual review.
+- **[CRASH]** `2026-12-23T05:57:17+05:30` Detected stale PID lock (previous PID 44732); recovering shift (`final-20261223:crash-766:crash_detected:1`)
+- **[STEP_RETRIED]** `2026-12-23T05:57:18+05:30` (AaKUUrP25_2nYtjwidjy) [rule:`typescript:S2310` | MAJOR CODE_SMELL | file:`src/utils/text.ts` | attempts:4 | cost:$4.16] (`final-20261223:AaKUUrP25_2nYtjwidjy:fix:step_retried_after_crash:3`)
+  - Cause: Picked up AaKUUrP25_2nYtjwidjy at step fix (superstep 3) after crash
+  - Reference: [PR](https://github.com/srinjoy356/darkreader/pull/49) · branch `vegapunk/AaKUUrP25_2nYtjwidjy`
+  - Triage note: All automated gates pass, but the adversarial check is inconclusive because the change may hide a subtle regression, so human review is required.
+- **[REJECTED]** `2026-12-23T06:24:20+05:30` (AaKUUrP25_2nYtjwidjy) [rule:`typescript:S2310` | MAJOR CODE_SMELL | file:`src/utils/text.ts` | attempts:4 | cost:$4.16] (`final-20261223:AaKUUrP25_2nYtjwidjy:issue_rejected:1`)
+  - Cause: tests_green: Tests failed (1 failed after edit vs 0 before); scope_ok: Changed 241 lines, exceeding policy.maxChangedLines (40)
+  - Reference: [PR](https://github.com/srinjoy356/darkreader/pull/49) · branch `vegapunk/AaKUUrP25_2nYtjwidjy`
+  - Triage note: All automated gates pass, but the adversarial check is inconclusive because the change may hide a subtle regression, so human review is required.
+- **[STEP_RETRIED]** `2026-12-23T06:24:21+05:30` (AaKUUrP25_2nYtjwidjz) [rule:`typescript:S2310` | MAJOR CODE_SMELL | file:`src/utils/text.ts` | attempts:1 | cost:$0.24] (`final-20261223:AaKUUrP25_2nYtjwidjz:fix:step_retried_after_crash:3`)
+  - Cause: Picked up AaKUUrP25_2nYtjwidjz at step fix (superstep 3) after crash
+  - Reference: [PR](https://github.com/srinjoy356/darkreader/pull/16) · branch `vegapunk/AaKUUrP25_2nYtjwidjz`
+  - Triage note: The PR satisfies all automated gates (tests, scope, Sonar, issue resolution) but the adversarial check flags an unvalidated off‑by‑one risk that requires human review, so the decision is NEEDS_HUMAN.
+- **[REJECTED]** `2026-12-23T07:22:22+05:30` (AaKUUrPS5_2nYtjwidjc) [rule:`typescript:S6848` | MAJOR CODE_SMELL | file:`src/ui/controls/dropdown/index.tsx` | attempts:3 | cost:$5.40] (`final-20261223:AaKUUrPS5_2nYtjwidjc:issue_rejected:1`)
+  - Cause: sonar_pr_gate: SonarQube PR quality gate is ERROR; issue_resolved: Introduced new SonarQube issues: AaKYmHJy35fOjAPF4NHt
+  - Reference: [PR](https://github.com/srinjoy356/darkreader/pull/50) · branch `vegapunk/AaKUUrPS5_2nYtjwidjc`
+  - Triage note: The PR is rejected because the SonarQube PR quality gate is marked ERROR and new SonarQube issues were introduced, which are failing criteria despite all other gates passing.
+- **[REJECTED]** `2026-12-23T07:26:46+05:30` (AaKUUrPS5_2nYtjwidjd) [rule:`typescript:S6848` | MAJOR CODE_SMELL | file:`src/ui/controls/dropdown/index.tsx` | attempts:3 | cost:$4.32] (`final-20261223:AaKUUrPS5_2nYtjwidjd:issue_rejected:1`)
+  - Cause: tests_green: Tests failed (1 failed after edit vs 0 before)
+  - Triage note: The PR was rejected because the tests_green gate failed (one test failed after the edit versus none before), indicating a quality‑gate violation despite the changes being scoped correctly.
+- **[REJECTED]** `2026-12-23T07:42:49+05:30` (AaKUUrPY5_2nYtjwidjf) [rule:`typescript:S6848` | MAJOR CODE_SMELL | file:`src/ui/controls/color-picker/index.tsx` | attempts:3 | cost:$1.83] (`final-20261223:AaKUUrPY5_2nYtjwidjf:issue_rejected:1`)
+  - Cause: tests_green: Tests failed (1 failed after edit vs 0 before)
+  - Triage note: The PR is REJECT because the tests_green gate failed (one test failed after the edit), while scope_ok passed.
+- **[REJECTED]** `2026-12-23T09:03:11+05:30` (AaKUUrQ55_2nYtjwidkb) [rule:`typescript:S8786` | MAJOR CODE_SMELL | file:`src/inject/dynamic-theme/css-rules.ts` | attempts:3 | cost:$5.95] (`final-20261223:AaKUUrQ55_2nYtjwidkb:issue_rejected:1`)
+  - Cause: tests_green: Tests failed (1 failed after edit vs 0 before); scope_ok: Changed 137 lines, exceeding policy.maxChangedLines (40)
+  - Triage note: The PR was rejected because the test suite failed (1 failure after edit). Additionally, the change spanned 137 lines, exceeding the 40‑line scope limit.
+
+## Evidence Badges (Merged Fixes)
+- **AaKUUrO25_2nYtjwidjN**: rule:`typescript:S6848` | file:`src/ui/popup/theme/controls/mode.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/4) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=4) | commit:`cca4aa6` | debt:-5m
+- **AaKUUrO45_2nYtjwidjO**: rule:`typescript:S6852` | file:`src/ui/popup/theme/page/collapsible-panel.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/5) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=5) | commit:`a8b917a` | debt:-5m
+- **AaKUUrO75_2nYtjwidjP**: rule:`typescript:S6848` | file:`src/ui/popup/theme/preset-picker/index.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/8) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=8) | commit:`cb7cf57` | debt:-5m
+- **AaKUUrO85_2nYtjwidjQ**: rule:`typescript:S6852` | file:`src/ui/popup/news-section/index.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/6) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=6) | commit:`1eb5213` | debt:-5m
+- **AaKUUrOn5_2nYtjwidjD**: rule:`typescript:S6852` | file:`src/ui/popup/components/news/index.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/7) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=7) | commit:`0d91d6c` | debt:-5m
+- **AaKUUrOo5_2nYtjwidjE**: rule:`typescript:S6852` | file:`src/ui/popup/components/news/mobile-links.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/9) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=9) | commit:`a74dcf5` | debt:-5m
+- **AaKUUrOp5_2nYtjwidjG**: rule:`typescript:S6848` | file:`src/ui/popup/components/engine-switch/index.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/10) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=10) | commit:`d776566` | debt:-5m
+- **AaKUUrOs5_2nYtjwidjI**: rule:`typescript:S6848` | file:`src/ui/popup/components/header/index.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/45) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=45) | commit:`2f69d91` | debt:-5m
+- **AaKUUrOu5_2nYtjwidjK**: rule:`typescript:S6852` | file:`src/ui/popup/components/header/more-toggle-settings.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/46) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=46) | commit:`339c8cd` | debt:-5m
+- **AaKUUrOw5_2nYtjwidjL**: rule:`typescript:S6852` | file:`src/ui/popup/components/header/more-site-settings.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/47) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=47) | commit:`08d85c3` | debt:-5m
+- **AaKUUrP25_2nYtjwidj0**: rule:`typescript:S2310` | file:`src/utils/text.ts` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/15) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=15) | commit:`99b5759` | debt:-5m
+- **AaKUUrPQ5_2nYtjwidjb**: rule:`typescript:S6852` | file:`src/ui/options/site-list/site-list.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/17) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=17) | commit:`5d8a456` | debt:-5m
+- **AaKUUrPY5_2nYtjwidjg**: rule:`typescript:S6852` | file:`src/ui/controls/color-picker/index.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/18) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=18) | commit:`85a7b1e` | debt:-5m
+- **AaKUUrPa5_2nYtjwidji**: rule:`typescript:S6848` | file:`src/ui/controls/color-picker/hsb-picker.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/19) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=19) | commit:`f855670` | debt:-5m
+- **AaKUUrPc5_2nYtjwidjk**: rule:`typescript:S6848` | file:`src/ui/controls/toggle/index.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/22) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=22) | commit:`56980d0` | debt:-5m
+- **AaKUUrPo5_2nYtjwidjq**: rule:`typescript:S7727` | file:`src/ui/controls/text-list/index.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/26) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=26) | commit:`e37acc4` | debt:-5m
+- **AaKUUrPS5_2nYtjwidjc**: rule:`typescript:S6848` | file:`src/ui/controls/dropdown/index.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/50) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=50) | commit:`7449d4c` | debt:-5m
+- **AaKUUrPV5_2nYtjwidje**: rule:`typescript:S6848` | file:`src/ui/controls/updown/track.tsx` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/28) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=28) | commit:`11f7283` | debt:-5m
+- **AaKUUrP75_2nYtjwidj6**: rule:`typescript:S6671` | file:`src/utils/network.ts` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/29) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=29) | commit:`3e0d083` | debt:-5m
+- **AaKUUrPy5_2nYtjwidju**: rule:`typescript:S6671` | file:`src/ui/connect/connector.ts` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/30) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=30) | commit:`adc9a06` | debt:-5m
+- **AaKUUrPy5_2nYtjwidjv**: rule:`typescript:S6544` | file:`src/ui/connect/connector.ts` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/31) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=31) | commit:`2fef23f` | debt:-5m
+- **AaKUUrQF5_2nYtjwidkC**: rule:`typescript:S7767` | file:`src/utils/color.ts` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/32) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=32) | commit:`b58f5dd` | debt:-5m
+- **AaKUUrQF5_2nYtjwidkD**: rule:`typescript:S7767` | file:`src/utils/color.ts` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/33) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=33) | commit:`d9aba74` | debt:-5m
+- **AaKUUrQh5_2nYtjwidkI**: rule:`typescript:S7767` | file:`src/inject/dynamic-theme/variables.ts` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/34) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=34) | commit:`9c9d306` | debt:-5m
+- **AaKUUrQu5_2nYtjwidkU**: rule:`typescript:S6671` | file:`src/inject/dynamic-theme/style-manager.ts` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/37) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=37) | commit:`f30834e` | debt:-5m
+- **AaKUUrQx5_2nYtjwidkY**: rule:`typescript:S6671` | file:`src/inject/dynamic-theme/image.ts` | tests: 1/1→1/1 | [PR](https://github.com/srinjoy356/darkreader/pull/39) | [Sonar](https://sonarcloud.io/summary/new_code?id=srinjoy356_darkreader&pullRequest=39) | commit:`5e38a61` | debt:-5m
+
+## Satellite Sign-Off
+- **Shaka:** Triaged 50 issues; 26 cleared all evidence gates and 21 await your review.
+- **Edison:** Dispatched Tirion fixes in isolated worktrees across 50 issues.
+- **Pythagoras:** Verified tests and SonarQube PR gates; rejected 3 fix(es) that failed checks.
+- **York:** Shift spend tracked at $25.68 with 130m of tech debt burned.
+- **Atlas:** Patrolled main post-merge; executed 0 rollback(s).
+- **Lilith:** Perimeter & security policy enforced (21 sensitive item(s) held for human sign-off).

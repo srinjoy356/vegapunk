@@ -1,0 +1,10 @@
+{
+  "projectKey": "srinjoy356_darkreader",
+  "capturedAt": "2026-12-23T15:37:23.116Z",
+  "debtMinutes": 535,
+  "bugs": 86,
+  "vulnerabilities": 2,
+  "codeSmells": 66,
+  "securityHotspots": 0,
+  "totalIssues": 154
+}

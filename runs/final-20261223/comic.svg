@@ -1,0 +1,297 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 776" width="100%" role="img" aria-labelledby="vp-comic-title vp-comic-desc" style="display:block;font-family:'Trebuchet MS','Arial Narrow',ui-sans-serif,sans-serif">
+  <title id="vp-comic-title">THE NIGHT SHIFT — Vegapunk Shift final-20261223 Comic Strip</title>
+  <desc id="vp-comic-desc">DUSK: NIGHT WATCH OPENS WITH 50 TARGETS. | THE CLAIM: EDISON BEAMED OVER AaKUUrO_5_2nYtjwidjT. PYTHAGORAS FROWNED. | THE LINEUP: LILITH DETAINS AaKUUrQ_5_2nYtjwidkd (21 NEED HUMAN). | LIGHTS OUT: POWER DROPPED (1X); WATCHDOG RELIT LAMPS. | THE REVERT: ATLAS ON QUIET PATROL: ZERO REVERTS NEEDED. | SUNRISE: SUNRISE EDITION: 26 MERGED · 21 REVIEW · 3 REJECT · $25.68.</desc>
+  <defs>
+    <filter id="vp-paper-grain" x="0%" y="0%" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.65" numOctaves="2" stitchTiles="stitch" result="noise"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0.25 0 0 0 0 0.17 0 0 0 0 0.10 0 0 0 0.06 0" in="noise" result="tint"/>
+    </filter>
+    <pattern id="vp-benday-ink" width="8" height="8" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.1" fill="#4a3520" opacity="0.45"/>
+      <circle cx="6" cy="6" r="1.1" fill="#4a3520" opacity="0.45"/>
+    </pattern>
+    <pattern id="vp-benday-red" width="8" height="8" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="1.2" fill="#84261a" opacity="0.45"/>
+    </pattern>
+    <pattern id="vp-crosshatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#5a4e3c" stroke-width="1"/>
+      <line x1="0" y1="4" x2="8" y2="4" stroke="#5a4e3c" stroke-width="0.7"/>
+    </pattern>
+    <symbol id="vp-char-shaka-neutral" viewBox="0 0 80 96">
+    <title>Shaka calm coordinator with clipboard</title>
+    <path d="M 24 88 L 28 52 L 52 52 L 56 88 Z" fill="#334e68" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="40" cy="31" r="16" fill="#24190f" stroke="#24190f" stroke-width="2"/>
+    <rect x="27" y="24" width="26" height="12" rx="4" fill="#4a3520" stroke="#f6efdc" stroke-width="1.3"/>
+    <line x1="31" y1="30" x2="49" y2="30" stroke="#f6efdc" stroke-width="2" stroke-linecap="round"/>
+    <rect x="49" y="54" width="18" height="24" rx="2" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/>
+    <rect x="54" y="51" width="8" height="4" fill="#84261a" stroke="#24190f" stroke-width="1.2"/>
+    <line x1="52" y1="60" x2="64" y2="60" stroke="#4a3520" stroke-width="1.4"/>
+    <line x1="52" y1="65" x2="64" y2="65" stroke="#4a3520" stroke-width="1.4"/>
+    <line x1="52" y1="70" x2="61" y2="70" stroke="#4a3520" stroke-width="1.4"/>
+  </symbol>
+    <symbol id="vp-char-shaka-alarmed" viewBox="0 0 80 96">
+    <title>Shaka calm coordinator with clipboard</title>
+    <path d="M 24 88 L 28 52 L 52 52 L 56 88 Z" fill="#334e68" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="40" cy="31" r="16" fill="#24190f" stroke="#24190f" stroke-width="2"/>
+    <rect x="27" y="24" width="26" height="12" rx="4" fill="#4a3520" stroke="#f6efdc" stroke-width="1.3"/>
+    <path d="M 30 27 L 38 30 M 50 27 L 42 30" stroke="#84261a" stroke-width="2.2" stroke-linecap="round"/>
+    <rect x="49" y="54" width="18" height="24" rx="2" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/>
+    <rect x="54" y="51" width="8" height="4" fill="#84261a" stroke="#24190f" stroke-width="1.2"/>
+    <line x1="52" y1="60" x2="64" y2="60" stroke="#4a3520" stroke-width="1.4"/>
+    <line x1="52" y1="65" x2="64" y2="65" stroke="#4a3520" stroke-width="1.4"/>
+    <line x1="52" y1="70" x2="61" y2="70" stroke="#4a3520" stroke-width="1.4"/>
+  </symbol>
+    <symbol id="vp-char-edison-neutral" viewBox="0 0 80 96">
+    <title>Edison inventor with goggles and lightbulb</title>
+    <line x1="40" y1="12" x2="40" y2="19" stroke="#24190f" stroke-width="2"/>
+    <circle cx="40" cy="9" r="5" fill="#e8dcbd" stroke="#24190f" stroke-width="1.8"/>
+    <path d="M 30 5 L 26 2 M 50 5 L 54 2 M 40 1 L 40 3" stroke="#84261a" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M 24 88 L 28 53 L 52 53 L 56 88 Z" fill="#2d482a" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="40" cy="34" r="15" fill="#f6efdc" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="34" cy="31" r="6" fill="#d9cfb8" stroke="#24190f" stroke-width="1.8"/>
+    <circle cx="46" cy="31" r="6" fill="#d9cfb8" stroke="#24190f" stroke-width="1.8"/>
+    <circle cx="34" cy="31" r="2" fill="#24190f"/>
+    <circle cx="46" cy="31" r="2" fill="#24190f"/>
+    <path d="M 30 39 Q 40 49 50 39 Z" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/>
+  </symbol>
+    <symbol id="vp-char-edison-alarmed" viewBox="0 0 80 96">
+    <title>Edison inventor with goggles and lightbulb</title>
+    <line x1="40" y1="12" x2="40" y2="19" stroke="#24190f" stroke-width="2"/>
+    <circle cx="40" cy="9" r="5" fill="#84261a" stroke="#24190f" stroke-width="1.8"/>
+    <path d="M 30 5 L 26 2 M 50 5 L 54 2 M 40 1 L 40 3" stroke="#84261a" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M 24 88 L 28 53 L 52 53 L 56 88 Z" fill="#2d482a" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="40" cy="34" r="15" fill="#f6efdc" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="34" cy="31" r="6" fill="#d9cfb8" stroke="#24190f" stroke-width="1.8"/>
+    <circle cx="46" cy="31" r="6" fill="#d9cfb8" stroke="#24190f" stroke-width="1.8"/>
+    <circle cx="34" cy="31" r="2" fill="#24190f"/>
+    <circle cx="46" cy="31" r="2" fill="#24190f"/>
+    <path d="M 32 41 L 48 41 L 46 47 L 34 47 Z" fill="#f6efdc" stroke="#24190f" stroke-width="1.6"/>
+  </symbol>
+    <symbol id="vp-char-pythagoras-neutral" viewBox="0 0 80 96">
+    <title>Pythagoras verifier with ruler and magnifier</title>
+    <rect x="25" y="50" width="30" height="38" rx="4" fill="#e8dcbd" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="40" cy="32" r="16" fill="#cdb185" stroke="#24190f" stroke-width="2.2"/>
+    <rect x="33" y="29" width="14" height="4" fill="#24190f"/><circle cx="40" cy="31" r="2" fill="#f6efdc"/>
+    <rect x="13" y="45" width="7" height="34" fill="#f6efdc" stroke="#24190f" stroke-width="1.6"/>
+    <line x1="13" y1="53" x2="17" y2="53" stroke="#24190f" stroke-width="1.3"/>
+    <line x1="13" y1="61" x2="17" y2="61" stroke="#24190f" stroke-width="1.3"/>
+    <line x1="13" y1="69" x2="17" y2="69" stroke="#24190f" stroke-width="1.3"/>
+    <circle cx="62" cy="57" r="7" fill="#f6efdc" stroke="#24190f" stroke-width="2"/>
+    <line x1="67" y1="62" x2="73" y2="70" stroke="#24190f" stroke-width="2.4" stroke-linecap="round"/>
+  </symbol>
+    <symbol id="vp-char-pythagoras-alarmed" viewBox="0 0 80 96">
+    <title>Pythagoras verifier with ruler and magnifier</title>
+    <rect x="25" y="50" width="30" height="38" rx="4" fill="#e8dcbd" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="40" cy="32" r="16" fill="#cdb185" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="40" cy="31" r="6.5" fill="#f6efdc" stroke="#84261a" stroke-width="2"/><circle cx="40" cy="31" r="2" fill="#84261a"/>
+    <rect x="13" y="45" width="7" height="34" fill="#f6efdc" stroke="#24190f" stroke-width="1.6"/>
+    <line x1="13" y1="53" x2="17" y2="53" stroke="#24190f" stroke-width="1.3"/>
+    <line x1="13" y1="61" x2="17" y2="61" stroke="#24190f" stroke-width="1.3"/>
+    <line x1="13" y1="69" x2="17" y2="69" stroke="#24190f" stroke-width="1.3"/>
+    <circle cx="62" cy="57" r="7" fill="#f6efdc" stroke="#24190f" stroke-width="2"/>
+    <line x1="67" y1="62" x2="73" y2="70" stroke="#24190f" stroke-width="2.4" stroke-linecap="round"/>
+  </symbol>
+    <symbol id="vp-char-lilith-neutral" viewBox="0 0 80 96">
+    <title>Lilith hooded red-team inspector with lens</title>
+    <path d="M 20 88 L 27 46 L 53 46 L 60 88 Z" fill="#24190f" stroke="#24190f" stroke-width="2"/>
+    <path d="M 22 47 Q 40 8 58 47 Z" fill="#4a3520" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="40" cy="36" r="11" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/>
+    <circle cx="36" cy="34" r="2" fill="#84261a"/>
+    <circle cx="44" cy="34" r="2" fill="#84261a"/>
+    <path d="M 34 41 Q 40 46 46 41" fill="none" stroke="#24190f" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="62" cy="56" r="8" fill="#d9cfb8" stroke="#84261a" stroke-width="2"/>
+    <line x1="56" y1="62" x2="50" y2="71" stroke="#24190f" stroke-width="2.4" stroke-linecap="round"/>
+  </symbol>
+    <symbol id="vp-char-lilith-alarmed" viewBox="0 0 80 96">
+    <title>Lilith hooded red-team inspector with lens</title>
+    <path d="M 20 88 L 27 46 L 53 46 L 60 88 Z" fill="#24190f" stroke="#24190f" stroke-width="2"/>
+    <path d="M 22 47 Q 40 8 58 47 Z" fill="#4a3520" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="40" cy="36" r="11" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/>
+    <circle cx="36" cy="34" r="2.8" fill="#84261a"/>
+    <circle cx="44" cy="34" r="2.8" fill="#84261a"/>
+    <ellipse cx="40" cy="43" rx="5" ry="4" fill="#84261a" stroke="#24190f" stroke-width="1.5"/>
+    <circle cx="62" cy="56" r="8" fill="#d9cfb8" stroke="#84261a" stroke-width="2"/>
+    <line x1="56" y1="62" x2="50" y2="71" stroke="#24190f" stroke-width="2.4" stroke-linecap="round"/>
+  </symbol>
+    <symbol id="vp-char-york-neutral" viewBox="0 0 80 96">
+    <title>York accountant with coin purse and calculator</title>
+    <ellipse cx="40" cy="69" rx="19" ry="20" fill="#e8dcbd" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="40" cy="33" r="14" fill="#f6efdc" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="35" cy="31" r="2" fill="#24190f"/><circle cx="45" cy="31" r="2" fill="#24190f"/>
+    <path d="M 34 39 Q 40 44 46 39" fill="none" stroke="#24190f" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="19" cy="66" r="8" fill="#cdb185" stroke="#24190f" stroke-width="1.8"/>
+    <text x="19" y="70" text-anchor="middle" font-size="10" font-weight="900" fill="#24190f">$</text>
+    <rect x="53" y="57" width="14" height="19" rx="2" fill="#334e68" stroke="#24190f" stroke-width="1.8"/>
+    <rect x="55" y="60" width="10" height="5" fill="#f6efdc"/>
+  </symbol>
+    <symbol id="vp-char-york-alarmed" viewBox="0 0 80 96">
+    <title>York accountant with coin purse and calculator</title>
+    <ellipse cx="40" cy="69" rx="19" ry="20" fill="#e8dcbd" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="40" cy="33" r="14" fill="#f6efdc" stroke="#24190f" stroke-width="2.2"/>
+    <circle cx="35" cy="31" r="3" fill="#f6efdc" stroke="#24190f" stroke-width="1.5"/><circle cx="45" cy="31" r="3" fill="#f6efdc" stroke="#24190f" stroke-width="1.5"/>
+    <ellipse cx="40" cy="41" rx="5" ry="4" fill="#84261a" stroke="#24190f" stroke-width="1.5"/>
+    <circle cx="19" cy="66" r="8" fill="#cdb185" stroke="#24190f" stroke-width="1.8"/>
+    <text x="19" y="70" text-anchor="middle" font-size="10" font-weight="900" fill="#24190f">$</text>
+    <rect x="53" y="57" width="14" height="19" rx="2" fill="#334e68" stroke="#24190f" stroke-width="1.8"/>
+    <rect x="55" y="60" width="10" height="5" fill="#f6efdc"/>
+  </symbol>
+    <symbol id="vp-char-atlas-neutral" viewBox="0 0 80 96">
+    <title>Atlas broad-shouldered enforcer with REVERT stamp</title>
+    <path d="M 16 88 L 19 48 L 61 48 L 64 88 Z" fill="#84261a" stroke="#24190f" stroke-width="2.4"/>
+    <rect x="29" y="21" width="22" height="24" rx="5" fill="#f6efdc" stroke="#24190f" stroke-width="2.2"/>
+    <rect x="32" y="28" width="16" height="5" fill="#24190f"/>
+    <path d="M 34 38 Q 40 43 46 38" fill="none" stroke="#24190f" stroke-width="1.8" stroke-linecap="round"/>
+    <rect x="53" y="56" width="21" height="10" fill="#4a3520" stroke="#24190f" stroke-width="1.8"/>
+    <rect x="55" y="66" width="17" height="5" fill="#84261a" stroke="#24190f" stroke-width="1.4"/>
+    <text x="63" y="63" text-anchor="middle" font-size="6" font-weight="900" fill="#f6efdc">REV</text>
+  </symbol>
+    <symbol id="vp-char-atlas-alarmed" viewBox="0 0 80 96">
+    <title>Atlas broad-shouldered enforcer with REVERT stamp</title>
+    <path d="M 16 88 L 19 48 L 61 48 L 64 88 Z" fill="#84261a" stroke="#24190f" stroke-width="2.4"/>
+    <rect x="29" y="21" width="22" height="24" rx="5" fill="#f6efdc" stroke="#24190f" stroke-width="2.2"/>
+    <rect x="32" y="28" width="16" height="5" fill="#24190f"/>
+    <ellipse cx="40" cy="40" rx="5" ry="4" fill="#84261a" stroke="#24190f" stroke-width="1.5"/>
+    <rect x="53" y="56" width="21" height="10" fill="#4a3520" stroke="#24190f" stroke-width="1.8"/>
+    <rect x="55" y="66" width="17" height="5" fill="#84261a" stroke="#24190f" stroke-width="1.4"/>
+    <text x="63" y="63" text-anchor="middle" font-size="6" font-weight="900" fill="#f6efdc">REV</text>
+  </symbol>
+  </defs>
+  <rect x="0" y="0" width="1200" height="776" fill="#e8dcbd"/>
+  <rect x="8" y="8" width="1184" height="760" fill="#f6efdc" stroke="#4a3520" stroke-width="3"/>
+  <rect x="13" y="13" width="1174" height="750" fill="none" stroke="#4a3520" stroke-width="1"/>
+  <rect x="8" y="8" width="1184" height="760" filter="url(#vp-paper-grain)" pointer-events="none"/>
+  <text x="602" y="58" text-anchor="middle" font-family="Georgia,'Times New Roman',serif" font-size="42" font-weight="900" letter-spacing="2" fill="#84261a" opacity="0.5">THE NIGHT SHIFT</text>
+  <text x="600" y="56" text-anchor="middle" font-family="Georgia,'Times New Roman',serif" font-size="42" font-weight="900" letter-spacing="2" fill="#24190f">THE NIGHT SHIFT</text>
+  <line x1="28" y1="70" x2="1172" y2="70" stroke="#4a3520" stroke-width="2.5"/>
+  <line x1="28" y1="74" x2="1172" y2="74" stroke="#4a3520" stroke-width="1"/>
+  <text x="600" y="94" text-anchor="middle" font-size="11.5" font-weight="800" letter-spacing="1.2" fill="#4a3520">EGGHEAD NIGHTLY — SUNDAY BROADSHEET COMIC SUPPLEMENT • SHIFT FINAL-20261223 • 2026-12-22</text>
+  <line x1="28" y1="104" x2="1172" y2="104" stroke="#4a3520" stroke-width="2"/>
+  
+  <g class="vp-comic-panel" data-panel="1" data-event-ids="final-20261223:shift:shift_started:1,final-20261223:batch-2:batch_selected:1,final-20261223:batch-835:batch_selected:1" transform="translate(28, 126)">
+    <title>Panel 1: Dusk</title>
+    <desc>NIGHT WATCH OPENS WITH 50 TARGETS. Shaka says: TAKE 50 TICKETS. STAY SCOPED.</desc>
+    <rect x="0" y="0" width="368" height="256" fill="#f6efdc"/>
+    <rect x="2" y="2" width="364" height="252" fill="url(#vp-benday-ink)" opacity="0.22"/><path d="M 10 208 L 10 164 L 54 164 L 54 184 L 104 146 L 154 184 L 200 184 L 220 154 L 275 154 L 275 208 Z" fill="#334e68" opacity="0.26" stroke="#24190f" stroke-width="1.2"/><circle cx="305" cy="64" r="16" fill="#f6efdc" stroke="#24190f" stroke-width="1.5"/>
+    
+    
+    <use href="#vp-char-shaka-neutral" x="52" y="120" width="84" height="101"/><use href="#vp-char-edison-neutral" x="256" y="126" width="78" height="94"/>
+    <polygon points="171,92 187,92 112,132" fill="#f6efdc" stroke="#24190f" stroke-width="1.6"/><rect x="98" y="56" width="162" height="38" rx="10" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/><polygon points="173,91 185,91 112,128" fill="#f6efdc"/><text x="179" y="72" text-anchor="middle" font-size="10.5" font-weight="800" fill="#24190f"><tspan x="179" dy="0">TAKE 50 TICKETS. STAY</tspan><tspan x="179" dy="12">SCOPED.</tspan></text>
+    <g transform="translate(292, 42) rotate(7)">
+        <text x="2" y="2" text-anchor="middle" font-size="14" font-weight="900" fill="#84261a" opacity="0.55">CLICK!</text>
+        <text x="0" y="0" text-anchor="middle" font-size="14" font-weight="900" fill="#f6efdc" stroke="#24190f" stroke-width="3" paint-order="stroke">CLICK!</text>
+      </g>
+    <rect x="6" y="6" width="58" height="17" fill="#24190f"/>
+    <text x="35" y="18" text-anchor="middle" font-size="9.5" font-weight="900" fill="#f6efdc">1. DUSK</text>
+    <rect x="8" y="214" width="352" height="34" fill="#e8dcbd" stroke="#24190f" stroke-width="1.8"/>
+    <rect x="11" y="217" width="346" height="28" fill="none" stroke="#4a3520" stroke-width="0.9"/>
+    <text x="184" y="231" text-anchor="middle" font-size="10" font-weight="800" fill="#24190f"><tspan x="184" dy="0">NIGHT WATCH OPENS WITH 50 TARGETS.</tspan></text>
+    <path d="M 0 0.2 Q 184 0.9 368 0 Q 368.7 128 368 256.1 Q 184 255.5 0 256.9 Q 0.7 128 0 0 Z" fill="none" stroke="#24190f" stroke-width="2.6" stroke-linejoin="round"/>
+  </g>
+  <g class="vp-comic-panel" data-panel="2" data-event-ids="final-20261223:AaKUUrO_5_2nYtjwidjT:fix_produced:3,final-20261223:AaKUUrO_5_2nYtjwidjT:tests_green:gate_result:1" transform="translate(416, 126)">
+    <title>Panel 2: The Claim</title>
+    <desc>EDISON BEAMED OVER AaKUUrO_5_2nYtjwidjT. PYTHAGORAS FROWNED. Edison says: ZERO DOUBT. SHIP IT! Pythagoras replies: TESTS DISAGREE.</desc>
+    <rect x="0" y="0" width="368" height="256" fill="#f6efdc"/>
+    <rect x="2" y="2" width="364" height="204" fill="url(#vp-benday-ink)" opacity="0.12"/>
+    
+    
+    <use href="#vp-char-edison-neutral" x="46" y="122" width="82" height="98"/><use href="#vp-char-pythagoras-alarmed" x="248" y="122" width="82" height="98"/>
+    <polygon points="87,82 103,82 98,128" fill="#f6efdc" stroke="#24190f" stroke-width="1.6"/><rect x="22" y="54" width="146" height="30" rx="10" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/><polygon points="89,81 101,81 98,124" fill="#f6efdc"/><text x="95" y="70" text-anchor="middle" font-size="10.5" font-weight="800" fill="#24190f"><tspan x="95" dy="0">ZERO DOUBT. SHIP IT!</tspan></text><polygon points="251,82 267,82 266,128" fill="#f6efdc" stroke="#24190f" stroke-width="1.6"/><rect x="184" y="54" width="150" height="30" rx="10" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/><polygon points="253,81 265,81 266,124" fill="#f6efdc"/><text x="259" y="70" text-anchor="middle" font-size="10.5" font-weight="800" fill="#24190f"><tspan x="259" dy="0">TESTS DISAGREE.</tspan></text>
+    <g transform="translate(292, 42) rotate(7)">
+        <text x="2" y="2" text-anchor="middle" font-size="14" font-weight="900" fill="#84261a" opacity="0.55">ZZT!</text>
+        <text x="0" y="0" text-anchor="middle" font-size="14" font-weight="900" fill="#f6efdc" stroke="#24190f" stroke-width="3" paint-order="stroke">ZZT!</text>
+      </g>
+    <rect x="6" y="6" width="58" height="17" fill="#24190f"/>
+    <text x="35" y="18" text-anchor="middle" font-size="9.5" font-weight="900" fill="#f6efdc">2. THE CLAIM</text>
+    <rect x="8" y="214" width="352" height="34" fill="#e8dcbd" stroke="#24190f" stroke-width="1.8"/>
+    <rect x="11" y="217" width="346" height="28" fill="none" stroke="#4a3520" stroke-width="0.9"/>
+    <text x="184" y="231" text-anchor="middle" font-size="10" font-weight="800" fill="#24190f"><tspan x="184" dy="0">EDISON BEAMED OVER AaKUUrO_5_2nYtjwidjT.</tspan><tspan x="184" dy="12">PYTHAGORAS</tspan></text>
+    <path d="M 0 0.1 Q 184 0.8 368 -0.4 Q 368.6 128 368 255.6 Q 184 255.2 0 255.6 Q -0.3 128 0 0 Z" fill="none" stroke="#24190f" stroke-width="2.6" stroke-linejoin="round"/>
+  </g>
+  <g class="vp-comic-panel" data-panel="3" data-event-ids="final-20261223:AaKUUrQ_5_2nYtjwidkd:record:step_completed:1,final-20261223:AaKUUrOx5_2nYtjwidjM:record:step_completed:4,final-20261223:AaKUUrO_5_2nYtjwidjT:record:step_completed:1,final-20261223:AaKUUrO-5_2nYtjwidjS:record:step_completed:1" transform="translate(804, 126)">
+    <title>Panel 3: The Lineup</title>
+    <desc>LILITH DETAINS AaKUUrQ_5_2nYtjwidkd (21 NEED HUMAN). Lilith says: HOLD AaKUUrQ_5_2nYtjwidkd. HUMANS FIRST.</desc>
+    <rect x="0" y="0" width="368" height="256" fill="#f6efdc"/>
+    <rect x="2" y="2" width="364" height="204" fill="url(#vp-benday-ink)" opacity="0.12"/>
+    
+    
+    <use href="#vp-char-lilith-alarmed" x="44" y="120" width="84" height="101"/>
+    <polygon points="189,102 205,102 100,128" fill="#f6efdc" stroke="#24190f" stroke-width="1.6"/><rect x="112" y="54" width="170" height="50" rx="10" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/><polygon points="191,101 203,101 100,124" fill="#f6efdc"/><text x="197" y="70" text-anchor="middle" font-size="10.5" font-weight="800" fill="#24190f"><tspan x="197" dy="0">HOLD</tspan><tspan x="197" dy="12">AaKUUrQ_5_2nYtjwidkd.</tspan><tspan x="197" dy="12">HUMANS</tspan></text>
+    <g transform="translate(292, 42) rotate(7)">
+        <text x="2" y="2" text-anchor="middle" font-size="14" font-weight="900" fill="#84261a" opacity="0.55">SCRATCH!</text>
+        <text x="0" y="0" text-anchor="middle" font-size="14" font-weight="900" fill="#f6efdc" stroke="#24190f" stroke-width="3" paint-order="stroke">SCRATCH!</text>
+      </g>
+    <rect x="6" y="6" width="58" height="17" fill="#24190f"/>
+    <text x="35" y="18" text-anchor="middle" font-size="9.5" font-weight="900" fill="#f6efdc">3. THE LINEUP</text>
+    <rect x="8" y="214" width="352" height="34" fill="#e8dcbd" stroke="#24190f" stroke-width="1.8"/>
+    <rect x="11" y="217" width="346" height="28" fill="none" stroke="#4a3520" stroke-width="0.9"/>
+    <text x="184" y="231" text-anchor="middle" font-size="10" font-weight="800" fill="#24190f"><tspan x="184" dy="0">LILITH DETAINS AaKUUrQ_5_2nYtjwidkd (21 NEED</tspan><tspan x="184" dy="12">HUMAN).</tspan></text>
+    <path d="M 0 -0.7 Q 184 -1 368 0.1 Q 368.8 128 368 254.9 Q 184 256.4 0 255.4 Q -0.5 128 0 0 Z" fill="none" stroke="#24190f" stroke-width="2.6" stroke-linejoin="round"/>
+  </g>
+  <g class="vp-comic-panel" data-panel="4" data-event-ids="final-20261223:crash-766:crash_detected:1,final-20261223:resume-767:shift_resumed:1" transform="translate(28, 402)">
+    <title>Panel 4: Lights Out</title>
+    <desc>POWER DROPPED (1X); WATCHDOG RELIT LAMPS.</desc>
+    <rect x="0" y="0" width="368" height="256" fill="#f6efdc"/>
+    <rect x="2" y="2" width="364" height="252" fill="#24190f"/><rect x="2" y="2" width="364" height="252" fill="url(#vp-crosshatch)" opacity="0.35"/><path d="M 16 204 L 48 152 L 96 180 L 152 142 L 208 178 L 244 204 Z" fill="#1a120a" stroke="#5a4e3c" stroke-width="1.2"/><polygon points="244,122 296,122 320,218 220,218" fill="#f6efdc" opacity="0.28"/><ellipse cx="270" cy="118" rx="18" ry="8" fill="#e8dcbd" stroke="#24190f" stroke-width="1.6"/>
+    
+    
+    <use href="#vp-char-york-alarmed" x="252" y="124" width="82" height="98"/>
+    <polygon points="82,86 98,86 110,115" fill="#f6efdc" stroke="#24190f" stroke-width="1.6"/><rect x="48" y="58" width="84" height="30" rx="10" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/><polygon points="84,85 96,85 110,111" fill="#f6efdc"/><text x="90" y="74" text-anchor="middle" font-size="10.5" font-weight="800" fill="#24190f"><tspan x="90" dy="0">...</tspan></text><polygon points="235,86 251,86 258,126" fill="#f6efdc" stroke="#24190f" stroke-width="1.6"/><rect x="168" y="58" width="150" height="30" rx="10" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/><polygon points="237,85 249,85 258,122" fill="#f6efdc"/><text x="243" y="74" text-anchor="middle" font-size="10.5" font-weight="800" fill="#24190f"><tspan x="243" dy="0">LAMP BACK ON!</tspan></text>
+    <g transform="translate(292, 42) rotate(7)">
+        <text x="2" y="2" text-anchor="middle" font-size="14" font-weight="900" fill="#84261a" opacity="0.55">KA-CHUNK!</text>
+        <text x="0" y="0" text-anchor="middle" font-size="14" font-weight="900" fill="#f6efdc" stroke="#24190f" stroke-width="3" paint-order="stroke">KA-CHUNK!</text>
+      </g>
+    <rect x="6" y="6" width="58" height="17" fill="#24190f"/>
+    <text x="35" y="18" text-anchor="middle" font-size="9.5" font-weight="900" fill="#f6efdc">4. LIGHTS OUT</text>
+    <rect x="8" y="214" width="352" height="34" fill="#e8dcbd" stroke="#24190f" stroke-width="1.8"/>
+    <rect x="11" y="217" width="346" height="28" fill="none" stroke="#4a3520" stroke-width="0.9"/>
+    <text x="184" y="231" text-anchor="middle" font-size="10" font-weight="800" fill="#24190f"><tspan x="184" dy="0">POWER DROPPED (1X); WATCHDOG RELIT LAMPS.</tspan></text>
+    <path d="M 0 1.1 Q 184 -0.1 368 -0.8 Q 369 128 368 255.4 Q 184 256.2 0 256.8 Q 0.4 128 0 0 Z" fill="none" stroke="#24190f" stroke-width="2.6" stroke-linejoin="round"/>
+  </g>
+  <g class="vp-comic-panel" data-panel="5" data-event-ids="final-20261223:patrol-1:patrol_tick:1" transform="translate(416, 402)">
+    <title>Panel 5: Quiet Patrol</title>
+    <desc>ATLAS ON QUIET PATROL: ZERO REVERTS NEEDED.</desc>
+    <rect x="0" y="0" width="368" height="256" fill="#f6efdc"/>
+    <rect x="2" y="2" width="364" height="200" fill="url(#vp-benday-red)" opacity="0.16"/><line x1="8" y1="202" x2="360" y2="202" stroke="#24190f" stroke-width="2" stroke-dasharray="6 3"/>
+    
+    
+    <use href="#vp-char-atlas-neutral" x="58" y="120" width="84" height="101"/>
+    <polygon points="197,84 213,84 114,126" fill="#f6efdc" stroke="#24190f" stroke-width="1.6"/><rect x="122" y="56" width="166" height="30" rx="10" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/><polygon points="199,83 211,83 114,122" fill="#f6efdc"/><text x="205" y="72" text-anchor="middle" font-size="10.5" font-weight="800" fill="#24190f"><tspan x="205" dy="0">MAIN GREEN. ALL CLEAR.</tspan></text>
+    
+    <rect x="6" y="6" width="58" height="17" fill="#24190f"/>
+    <text x="35" y="18" text-anchor="middle" font-size="9.5" font-weight="900" fill="#f6efdc">5. THE REVERT</text>
+    <rect x="8" y="214" width="352" height="34" fill="#e8dcbd" stroke="#24190f" stroke-width="1.8"/>
+    <rect x="11" y="217" width="346" height="28" fill="none" stroke="#4a3520" stroke-width="0.9"/>
+    <text x="184" y="231" text-anchor="middle" font-size="10" font-weight="800" fill="#24190f"><tspan x="184" dy="0">ATLAS ON QUIET PATROL: ZERO REVERTS NEEDED.</tspan></text>
+    <path d="M 0 -0.2 Q 184 -0.2 368 0.7 Q 367.6 128 368 255.3 Q 184 255.2 0 254.9 Q -0.3 128 0 0 Z" fill="none" stroke="#24190f" stroke-width="2.6" stroke-linejoin="round"/>
+  </g>
+  <g class="vp-comic-panel" data-panel="6" data-event-ids="final-20261223:shift:report_written:1" transform="translate(804, 402)">
+    <title>Panel 6: Sunrise</title>
+    <desc>SUNRISE EDITION: 26 MERGED · 21 REVIEW · 3 REJECT · $25.68.</desc>
+    <rect x="0" y="0" width="368" height="256" fill="#f6efdc"/>
+    <path d="M 120 202 A 65 65 0 0 1 250 202" fill="#84261a" opacity="0.24" stroke="#84261a" stroke-width="1.8"/><line x1="185" y1="124" x2="185" y2="106" stroke="#84261a" stroke-width="2"/><line x1="132" y1="140" x2="116" y2="124" stroke="#84261a" stroke-width="2"/><line x1="238" y1="140" x2="254" y2="124" stroke="#84261a" stroke-width="2"/>
+    
+    <g transform="translate(132, 146) rotate(-5)">
+        <rect x="0" y="0" width="96" height="58" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/>
+        <line x1="8" y1="12" x2="88" y2="12" stroke="#84261a" stroke-width="2.5"/>
+        <text x="48" y="28" text-anchor="middle" font-size="9" font-weight="900" fill="#24190f">26/50 MERGED</text>
+        <line x1="8" y1="38" x2="88" y2="38" stroke="#4a3520" stroke-width="1.4"/>
+        <line x1="8" y1="45" x2="72" y2="45" stroke="#4a3520" stroke-width="1.4"/>
+      </g>
+    <use href="#vp-char-shaka-neutral" x="46" y="122" width="78" height="94"/><use href="#vp-char-pythagoras-neutral" x="250" y="122" width="78" height="94"/>
+    <polygon points="122,88 138,88 102,128" fill="#f6efdc" stroke="#24190f" stroke-width="1.6"/><rect x="28" y="52" width="204" height="38" rx="10" fill="#f6efdc" stroke="#24190f" stroke-width="1.8"/><polygon points="124,87 136,87 102,124" fill="#f6efdc"/><text x="130" y="68" text-anchor="middle" font-size="10.5" font-weight="800" fill="#24190f"><tspan x="130" dy="0">26 MERGED · 21 REVIEW</tspan><tspan x="130" dy="12">· 3 REJECT</tspan></text>
+    <g transform="translate(292, 42) rotate(7)">
+        <text x="2" y="2" text-anchor="middle" font-size="14" font-weight="900" fill="#84261a" opacity="0.55">EXTRA!</text>
+        <text x="0" y="0" text-anchor="middle" font-size="14" font-weight="900" fill="#f6efdc" stroke="#24190f" stroke-width="3" paint-order="stroke">EXTRA!</text>
+      </g>
+    <rect x="6" y="6" width="58" height="17" fill="#24190f"/>
+    <text x="35" y="18" text-anchor="middle" font-size="9.5" font-weight="900" fill="#f6efdc">6. SUNRISE</text>
+    <rect x="8" y="214" width="352" height="34" fill="#e8dcbd" stroke="#24190f" stroke-width="1.8"/>
+    <rect x="11" y="217" width="346" height="28" fill="none" stroke="#4a3520" stroke-width="0.9"/>
+    <text x="184" y="231" text-anchor="middle" font-size="10" font-weight="800" fill="#24190f"><tspan x="184" dy="0">SUNRISE EDITION: 26 MERGED · 21 REVIEW · 3</tspan><tspan x="184" dy="12">REJECT</tspan></text>
+    <path d="M 0 0.4 Q 184 -0.5 368 -1 Q 368 128 368 255.1 Q 184 255.4 0 255.6 Q -0.9 128 0 0 Z" fill="none" stroke="#24190f" stroke-width="2.6" stroke-linejoin="round"/>
+  </g>
+  <line x1="28" y1="718" x2="1172" y2="718" stroke="#4a3520" stroke-width="2.5"/>
+  <line x1="28" y1="722" x2="1172" y2="722" stroke="#4a3520" stroke-width="1"/>
+  <text x="32" y="740" font-size="12" font-weight="900" letter-spacing="1.5" fill="#84261a">TO BE CONTINUED...</text>
+  <text x="1168" y="740" text-anchor="end" font-size="9.5" font-weight="700" fill="#4a3520">LEDGER PROVENANCE: final-20261223:shift:shift_started:1 · final-20261223:batch-2:batch_selected:1 · final-20261223:batc…</text>
+</svg>

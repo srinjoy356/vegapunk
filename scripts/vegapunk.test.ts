@@ -16,6 +16,7 @@ import {
   applyShiftProviderOverrides,
   clearActiveProviderRuntimeState,
   ensureTargetRepoClone,
+  extractLastEventTimestampMs,
   loadLocalEnv,
   resolveNvidiaApiKeys,
   resolvePrimaryNvidiaApiKey,
@@ -781,6 +782,12 @@ describe("scripts/vegapunk CLI", () => {
     expect(metaB.sonarEvidence).toBeNull();
     expect(metaB.satelliteNotes?.york).toContain("Budget protected.");
 
+    const resBoth = runReplayBundleCommand(
+      ["--runs-dir", runsDir, "--out", outDir, "--clean"],
+      work
+    );
+    expect(resBoth.shifts.map((s) => s.id)).toEqual(["run-beta", "run-alpha"]);
+
     // Missing runs directory produces an empty index cleanly
     const missingRes = runReplayBundleCommand(
       ["--runs-dir", join(work, "missing-runs"), "--out", join(work, "empty-out")],
@@ -788,6 +795,19 @@ describe("scripts/vegapunk CLI", () => {
     );
     expect(missingRes.exitCode).toBe(0);
     expect(missingRes.shifts).toEqual([]);
+
+    // extractLastEventTimestampMs handles missing, malformed, non-timestamp, and empty ledgers
+    expect(extractLastEventTimestampMs(join(work, "does-not-exist.jsonl"))).toBeNull();
+    const mixedPath = join(work, "mixed.jsonl");
+    writeFileSync(
+      mixedPath,
+      `${JSON.stringify({ ts: "2026-12-23T01:00:00Z" })}\n${JSON.stringify({ ts: "not-a-date" })}\n{broken-json\n\n`,
+      "utf8"
+    );
+    expect(extractLastEventTimestampMs(mixedPath)).toBe(Date.parse("2026-12-23T01:00:00Z"));
+    const noTsPath = join(work, "no-ts.jsonl");
+    writeFileSync(noTsPath, `${JSON.stringify({ id: "no-ts" })}\n`, "utf8");
+    expect(extractLastEventTimestampMs(noTsPath)).toBeNull();
   });
 
   it("publishes Morning Report to Slack at shift end, deduplicates retries, and never breaks core on Slack failure", async () => {
