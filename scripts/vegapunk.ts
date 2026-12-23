@@ -1739,7 +1739,8 @@ function extractReportSatelliteNotes(reportPath: string): Record<string, string>
   return Object.keys(notes).length > 0 ? notes : null;
 }
 
-function extractLastEventTimestampMs(jsonlPath: string): number | null {
+/** Returns the epoch ms of the latest valid event timestamp in a JSONL ledger, or null. */
+export function extractLastEventTimestampMs(jsonlPath: string): number | null {
   if (!existsSync(jsonlPath)) return null;
   const lines = readFileSync(jsonlPath, "utf8").split(/\r?\n/);
   for (let i = lines.length - 1; i >= 0; i -= 1) {
@@ -1747,10 +1748,8 @@ function extractLastEventTimestampMs(jsonlPath: string): number | null {
     if (!trimmed) continue;
     try {
       const parsed = JSON.parse(trimmed) as { ts?: unknown };
-      if (typeof parsed.ts === "string") {
-        const ms = Date.parse(parsed.ts);
-        if (!Number.isNaN(ms)) return ms;
-      }
+      const ms = typeof parsed.ts === "string" ? Date.parse(parsed.ts) : Number.NaN;
+      if (!Number.isNaN(ms)) return ms;
     } catch {
       // Skip malformed trailing line
     }
