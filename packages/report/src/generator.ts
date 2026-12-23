@@ -378,6 +378,32 @@ function enrichFailureEntries(
   }
 }
 
+function filterActiveFailures(
+  failures: readonly FailureEntry[],
+  issues: Map<string, IssueOutcomeRow>
+): FailureEntry[] {
+  const latestRejectedIdx = new Map<string, number>();
+  for (let i = 0; i < failures.length; i += 1) {
+    const f = failures[i]!;
+    if (f.kind === "rejected" && f.issueKey) {
+      latestRejectedIdx.set(f.issueKey, i);
+    }
+  }
+
+  return failures.filter((f, idx) => {
+    if (f.kind === "rejected" && f.issueKey) {
+      return (
+        issues.get(f.issueKey)?.finalState === "REJECTED" &&
+        latestRejectedIdx.get(f.issueKey) === idx
+      );
+    }
+    if (f.kind === "rolled_back" && f.issueKey) {
+      return issues.get(f.issueKey)?.finalState === "ROLLED_BACK";
+    }
+    return true;
+  });
+}
+
 /** Deterministically summarize a shift ledger into structured Morning Report metrics. */
 export function buildReportSummary(rawEvents: readonly LedgerEvent[]): MorningReportSummary {
   const events = dedupeEvents(rawEvents);
@@ -509,7 +535,8 @@ export function buildReportSummary(rawEvents: readonly LedgerEvent[]): MorningRe
       row.gateOutcomes = [...acc.gates.values()];
     }
   }
-  enrichFailureEntries(failures, issues);
+  const activeFailures = filterActiveFailures(failures, issues);
+  enrichFailureEntries(activeFailures, issues);
 
   const issueList = [...issues.values()];
   const mergedRows = issueList.filter((i) => i.finalState === "MERGED");
@@ -542,7 +569,7 @@ export function buildReportSummary(rawEvents: readonly LedgerEvent[]): MorningRe
     debtMinutesBurned,
     costUsd: totalCostUsd,
     issues: issueList,
-    failures,
+    failures: activeFailures,
   };
 }
 
