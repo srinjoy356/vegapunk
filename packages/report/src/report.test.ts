@@ -532,4 +532,120 @@ describe("report: morning report generator", () => {
     expect(out.html).toContain("<code>approved:human</code>");
     expect(out.html).toContain("<code>approved:auto</code>");
   });
+
+  it("excludes superseded rejections when patrol reclaim promotes an issue to MERGED or NEEDS_HUMAN", async () => {
+    const out = await generateMorningReport([
+      {
+        v: 1,
+        id: "rec:shift:shift_started:1",
+        seq: 1,
+        ts: "2026-12-23T04:10:00Z",
+        shiftId: "rec",
+        agent: "system",
+        type: "shift_started",
+        message: "Shift started",
+      },
+      {
+        v: 1,
+        id: "rec:VP-M:issue_rejected:1",
+        seq: 2,
+        ts: "2026-12-23T04:20:00Z",
+        shiftId: "rec",
+        agent: "pythagoras",
+        type: "issue_rejected",
+        issueKey: "VP-M",
+        state: "REJECTED",
+        message: "Rejected VP-M: tests_green failed",
+      },
+      {
+        v: 1,
+        id: "rec:VP-H:issue_rejected:1",
+        seq: 3,
+        ts: "2026-12-23T04:21:00Z",
+        shiftId: "rec",
+        agent: "pythagoras",
+        type: "issue_rejected",
+        issueKey: "VP-H",
+        state: "REJECTED",
+        message: "Rejected VP-H: tests_green failed",
+      },
+      {
+        v: 1,
+        id: "rec:VP-R:issue_rejected:1",
+        seq: 4,
+        ts: "2026-12-23T04:22:00Z",
+        shiftId: "rec",
+        agent: "pythagoras",
+        type: "issue_rejected",
+        issueKey: "VP-R",
+        state: "REJECTED",
+        message: "Rejected VP-R: tests_green failed permanently",
+      },
+      {
+        v: 1,
+        id: "rec:crash-1:crash_detected:1",
+        seq: 5,
+        ts: "2026-12-23T04:30:00Z",
+        shiftId: "rec",
+        agent: "system",
+        type: "crash_detected",
+        message: "Detected stale PID lock",
+      },
+      {
+        v: 1,
+        id: "rec:VP-M:issue_claimed:2",
+        seq: 6,
+        ts: "2026-12-23T05:00:00Z",
+        shiftId: "rec",
+        agent: "shaka",
+        type: "issue_claimed",
+        issueKey: "VP-M",
+        state: "CLAIMED",
+        message: "Shaka reclaimed rejected VP-M",
+      },
+      {
+        v: 1,
+        id: "rec:VP-M:pr_merged:2",
+        seq: 7,
+        ts: "2026-12-23T05:05:00Z",
+        shiftId: "rec",
+        agent: "shaka",
+        type: "pr_merged",
+        issueKey: "VP-M",
+        state: "MERGED",
+        message: "Merged PR #10 for VP-M",
+        evidence: { prUrl: "https://github.com/org/repo/pull/10", debtMinutes: 5 },
+      },
+      {
+        v: 1,
+        id: "rec:VP-H:issue_claimed:2",
+        seq: 8,
+        ts: "2026-12-23T05:06:00Z",
+        shiftId: "rec",
+        agent: "shaka",
+        type: "issue_claimed",
+        issueKey: "VP-H",
+        state: "CLAIMED",
+        message: "Shaka reclaimed rejected VP-H",
+      },
+      {
+        v: 1,
+        id: "rec:VP-H:queued_for_human:2",
+        seq: 9,
+        ts: "2026-12-23T05:10:00Z",
+        shiftId: "rec",
+        agent: "shaka",
+        type: "queued_for_human",
+        issueKey: "VP-H",
+        state: "NEEDS_HUMAN",
+        message: "Queued VP-H for human review",
+        evidence: { prUrl: "https://github.com/org/repo/pull/11" },
+      },
+    ]);
+
+    expect(out.summary.merged).toBe(1);
+    expect(out.summary.needsHuman).toBe(1);
+    expect(out.summary.rejected).toBe(1);
+    expect(out.summary.failures.map((f) => f.issueKey ?? f.kind)).toEqual(["VP-R", "crash"]);
+  });
 });
