@@ -31,34 +31,23 @@
 
 ---
 
-<table>
-<tr>
-<td width="56%" valign="top">
-
 ### FRONT PAGE: NIGHT SHIFT MERGES 26, HOLDS 21 FOR HUMAN REVIEW, REJECTS 3; ZERO WAKES NEEDED
 
 **EGGHEAD ISLAND —** While the maintainers slept, **Vegapunk** — a six-satellite autonomous engineering crew built with **Tirion** and orchestrated on **Future AGI Omega** — patrolled our controlled fork [`srinjoy356/darkreader`](https://github.com/srinjoy356/darkreader) across **2,340 append-only ledger events**, survived a live process blackout at **05:57:17** (`PID 44732`), burned **160 minutes of verified SonarQube debt** (`186 → 154` open issues), and printed a ledger-proven **Morning Newspaper** with voice briefing, blackout CCTV, thermal receipt, and Sunday broadsheet comic strip.
 
 > **Why judges can trust what happened:** Every claim on this broadsheet ties directly to an immutable `ledger.jsonl` event, GitHub PR number, or live SonarQube Cloud snapshot. LLM satellites **never** hold GitHub `push` or `merge` tools.
 
-</td>
-<td width="44%" valign="top">
-
-### FINAL DISPATCH LEDGER (`final-20261223`)
+#### FINAL DISPATCH LEDGER (`final-20261223`)
 
 | Metric | Live Verified Result | Source |
 | :--- | :--- | :--- |
-| **Issues Triaged** | **`50`** claimed (`186 → 154` Sonar issues) | Shaka + [SonarCloud](https://sonarcloud.io/project/overview?id=srinjoy356_darkreader) |
-| **Auto-Merged PRs** | **`26` MERGED** cleanly (`0` main reverts) | [GitHub Fork](https://github.com/srinjoy356/darkreader/pulls?q=is%3Apr+is%3Amerged) |
+| **Issues Triaged** | **`50`** claimed (`186 → 154` open SonarQube issues) | Shaka + [SonarCloud](https://sonarcloud.io/project/overview?id=srinjoy356_darkreader) |
+| **Auto-Merged PRs** | **`26` MERGED** cleanly (`0` main reverts) | [Merged PRs](https://github.com/srinjoy356/darkreader/pulls?q=is%3Apr+is%3Amerged) |
 | **Needs Human PRs** | **`21` OPEN** (`needs-human`, caught by Lilith) | [Review Queue](https://github.com/srinjoy356/darkreader/pulls?q=is%3Apr+is%3Aopen) |
 | **Safely Rejected** | **`3` CLOSED** (`vegapunk-rejected`) | [Closed PRs](https://github.com/srinjoy356/darkreader/pulls?q=is%3Apr+is%3Aclosed) |
-| **Sonar Debt Burned** | **`160m` net** (`1165m → 1005m` total; `130m` sum) | SonarCloud API |
-| **Shift Ledger Cost** | **`$25.68`** across `2,340` ledger events | `01` / `10` Screenshots |
-| **Crash Recovery** | **`05:57:17`** (`PID 44732` blackout → resumed, **`0` dup PRs**) | `04` / `07` Screenshots |
-
-</td>
-</tr>
-</table>
+| **Sonar Debt Burned** | **`160m` net** (`1165m → 1005m` total; `130m` ledger sum) | SonarCloud API |
+| **Shift Ledger Cost** | **`$25.68`** across `2,340` append-only events | [Ledger Log](runs/final-20261223/ledger.scrubbed.jsonl) |
+| **Crash Recovery** | **`05:57:17`** (`PID 44732` blackout → resumed, **`0` duplicate PRs**) | [Morning Report](runs/final-20261223/report.md) |
 
 ---
 
@@ -103,17 +92,17 @@ Built specifically for every requirement in the [WeMakeDevs Night Shift Challeng
 <tr>
 <td width="50%" align="center">
   <img src="docs/screenshots/01-egghead-office-completed.jpg" alt="Completed Egghead City Office final-20261223" />
-  <br /><sub><b>1. Dawn Sign-Off — Completed Shift (`2,340 / 2,340` Events)</b><br />All 6 satellites resting after merging <code>26/50</code> PRs (<code>$25.68</code> spent, <code>130m</code> ledger debt burned, zero alerts missed).</sub>
+  <br /><sub><b>1. Dawn Sign-Off — Completed Shift (<code>2,340 / 2,340</code> Events)</b><br />All 6 satellites resting after merging <code>26/50</code> PRs (<code>$25.68</code> spent, <code>130m</code> ledger debt burned, zero alerts missed).</sub>
 </td>
 <td width="50%" align="center">
   <img src="docs/screenshots/02-egghead-office-replay.jpg" alt="Live 5x Replay inside Egghead City" />
-  <br /><sub><b>2. Live 5x Ledger Replay (`Step 967 / 2,340`)</b><br />Pathfinding sprites inside Shaka Dome, Edison Workshop, Pythagoras Lab, and York Vault driven strictly by <code>ledger.jsonl</code>.</sub>
+  <br /><sub><b>2. Live 5x Ledger Replay (<code>Step 967 / 2,340</code>)</b><br />Pathfinding sprites inside Shaka Dome, Edison Workshop, Pythagoras Lab, and York Vault driven strictly by <code>ledger.jsonl</code>.</sub>
 </td>
 </tr>
 <tr>
 <td width="50%" align="center">
   <img src="docs/screenshots/03-newspaper-masthead.jpg" alt="Morning Newspaper Broadsheet Masthead" />
-  <br /><sub><b>3. Morning Newspaper Front Page (`VOL. 124, NO. 25`)</b><br />Deadpan newsroom headline, exact shift timestamps (<code>04:10:22 – 06:40:26</code>), monochrome office print, and <code>NIGHT EDITION</code> ink toggle.</sub>
+  <br /><sub><b>3. Morning Newspaper Front Page (<code>VOL. 124, NO. 25</code>)</b><br />Deadpan newsroom headline, exact shift timestamps (<code>04:10:22 – 06:40:26</code>), monochrome office print, and <code>NIGHT EDITION</code> ink toggle.</sub>
 </td>
 <td width="50%" align="center">
   <img src="docs/screenshots/04-newspaper-outcomes-failures.jpg" alt="Morning Newspaper Outcomes and Honest Failure Log" />
@@ -141,7 +130,7 @@ Built specifically for every requirement in the [WeMakeDevs Night Shift Challeng
 <tr>
 <td width="50%" align="center">
   <img src="docs/screenshots/05-newspaper-police-lineup.jpg" alt="Police Lineup Needs Human Queue" />
-  <br /><sub><b>Police Lineup (`APPROVAL REQUIRED` vs `DONE`)</b><br />Every PR flagged by Lilith gives one-click <code>OPEN PR ↗</code>, <code>SONAR GATE ↗</code>, and live <code>HUMAN APPROVE PR</code> dispatch.</sub>
+  <br /><sub><b>Police Lineup (<code>APPROVAL REQUIRED</code> vs <code>DONE</code>)</b><br />Every PR flagged by Lilith gives one-click <code>OPEN PR ↗</code>, <code>SONAR GATE ↗</code>, and live <code>HUMAN APPROVE PR</code> dispatch.</sub>
 </td>
 <td width="50%" align="center">
   <img src="docs/screenshots/08-newspaper-voice-briefing.jpg" alt="Morning Voice Briefing Web Speech Cards" />
@@ -175,6 +164,35 @@ Built specifically for every requirement in the [WeMakeDevs Night Shift Challeng
 </table>
 
 </details>
+
+### Verified SonarQube Cloud & Merged PR Evidence
+
+<table>
+<tr>
+<td width="50%" align="center">
+  <img src="docs/screenshots/14-sonar-vegapunk-overview.jpg" alt="Vegapunk SonarQube Cloud Overview Passed 89.8% Coverage" />
+  <br /><sub><b>Vegapunk SonarQube Cloud — Overview</b><br />Quality Gate: <b>Passed</b> &middot; <code>0</code> Issues &middot; <code>0.2%</code> Duplications &middot; <b><code>89.8%</code> Coverage</b> across <code>32k</code> LOC.</sub>
+</td>
+<td width="50%" align="center">
+  <img src="docs/screenshots/15-sonar-vegapunk-summary.jpg" alt="Vegapunk SonarQube Cloud Main Branch New Code Summary 89.81%" />
+  <br /><sub><b>Vegapunk SonarQube Cloud — <code>main</code> Summary</b><br /><code>0</code> New Issues &middot; <b><code>89.81%</code> New Code Coverage</b> (<code>18k</code> new lines) &middot; <code>0.14%</code> Duplication.</sub>
+</td>
+</tr>
+<tr>
+<td width="33%" align="center">
+  <img src="docs/screenshots/16-sonar-darkreader-after.jpg" alt="darkreader SonarQube Cloud Post-Shift Snapshot 154 Open Issues" />
+  <br /><sub><b>Target (<code>darkreader</code>) Post-Shift</b><br />SonarQube Cloud reflects open backlog burned down cleanly (<code>186 &rarr; 154</code> open issues).</sub>
+</td>
+<td width="33%" align="center">
+  <img src="docs/screenshots/17-darkreader-pr50-diff.jpg" alt="darkreader PR #50 Automated S6848 Fix Explanation" />
+  <br /><sub><b>Live Target Merge — <code>PR #50</code></b><br />Edison fixed <code>typescript:S6848</code> cleanly (<code>&lt;span&gt; &rarr; &lt;button type="button"&gt;</code>) with <code>4/4</code> passing checks.</sub>
+</td>
+<td width="33%" align="center">
+  <img src="docs/screenshots/18-darkreader-pr50-sonar-merged.jpg" alt="darkreader PR #50 SonarCloud Bot Passed and Merged Commit 1a4d157" />
+  <br /><sub><b>SonarCloud Bot &amp; Atlas Merge</b><br />SonarQube Cloud reported <b>Quality Gate passed</b> (<code>0</code> New issues) &rarr; commit <code>1a4d157</code> merged to <code>main</code>.</sub>
+</td>
+</tr>
+</table>
 
 ---
 
