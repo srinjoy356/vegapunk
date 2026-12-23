@@ -18,7 +18,7 @@ export const ALLOWED_TRANSITIONS: Readonly<
   GATE_PASSED: ["MERGED", "NEEDS_HUMAN", "REJECTED"],
   MERGED: ["ROLLED_BACK"],
   NEEDS_HUMAN: [],
-  REJECTED: [],
+  REJECTED: ["CLAIMED"],
   ROLLED_BACK: [],
 };
 
@@ -41,6 +41,9 @@ export function canTransition(
     return false;
   }
   if (from === "MERGED" && to === "ROLLED_BACK" && agent !== undefined && agent !== "atlas") {
+    return false;
+  }
+  if (from === "REJECTED" && to === "CLAIMED" && agent !== undefined && agent !== "shaka") {
     return false;
   }
   return true;

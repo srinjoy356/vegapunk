@@ -107,6 +107,10 @@ describe("contract: state machine", () => {
           expect(canTransition(from, to, "atlas")).toBe(true);
           expect(canTransition(from, to, "shaka")).toBe(false);
           expect(canTransition(from, to)).toBe(true);
+        } else if (from === "REJECTED" && to === "CLAIMED") {
+          expect(canTransition(from, to, "shaka")).toBe(true);
+          expect(canTransition(from, to, "edison")).toBe(false);
+          expect(canTransition(from, to)).toBe(true);
         } else {
           expect(canTransition(from, to)).toBe(expected);
         }

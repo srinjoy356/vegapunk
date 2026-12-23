@@ -249,6 +249,14 @@ function applyTerminalTransition(
   nextState: IssueState | undefined,
   event: LedgerEvent
 ): void {
+  if (
+    prevState === "REJECTED" &&
+    nextState &&
+    nextState !== "REJECTED" &&
+    metrics.rejected > 0
+  ) {
+    metrics.rejected -= 1;
+  }
   if (event.type === "pr_merged" || (nextState === "MERGED" && prevState !== "MERGED")) {
     metrics.merged += 1;
     if (prevState === "NEEDS_HUMAN" && metrics.needsHuman > 0) {

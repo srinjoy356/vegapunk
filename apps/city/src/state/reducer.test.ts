@@ -263,4 +263,53 @@ describe("city: pure ledger reducer", () => {
     expect(afterMerged.metrics.debtMinutesBurned).toBe(15);
     expect(afterMerged.drones["VP-9"]?.state).toBe("MERGED");
   });
+
+  it("decrements rejected when a REJECTED issue is reclaimed during patrol and later merges", () => {
+    const events: LedgerEvent[] = [
+      {
+        v: 1,
+        id: "s5:VP-R1:issue_rejected:1",
+        seq: 1,
+        ts: "2026-12-23T01:00:00Z",
+        shiftId: "s5",
+        agent: "pythagoras",
+        type: "issue_rejected",
+        issueKey: "VP-R1",
+        state: "REJECTED",
+        message: "Rejected VP-R1: tests_green failed",
+      },
+      {
+        v: 1,
+        id: "s5:VP-R1:issue_claimed:4",
+        seq: 2,
+        ts: "2026-12-23T02:00:00Z",
+        shiftId: "s5",
+        agent: "shaka",
+        type: "issue_claimed",
+        issueKey: "VP-R1",
+        state: "CLAIMED",
+        message: "Shaka reclaimed rejected VP-R1 for retry",
+      },
+      {
+        v: 1,
+        id: "s5:VP-R1:pr_merged:4",
+        seq: 3,
+        ts: "2026-12-23T02:05:00Z",
+        shiftId: "s5",
+        agent: "shaka",
+        type: "pr_merged",
+        issueKey: "VP-R1",
+        state: "MERGED",
+        message: "Merged PR #99 for VP-R1",
+        evidence: { prUrl: "https://github.com/srinjoy356/darkreader/pull/99", debtMinutes: 10 },
+      },
+    ];
+    const afterReject = reduceLedgerEvent(createInitialCityState(), events[0]!);
+    expect(afterReject.metrics.rejected).toBe(1);
+
+    const afterReclaimMerged = foldLedger(events);
+    expect(afterReclaimMerged.metrics.rejected).toBe(0);
+    expect(afterReclaimMerged.metrics.merged).toBe(1);
+    expect(afterReclaimMerged.drones["VP-R1"]?.state).toBe("MERGED");
+  });
 });

@@ -138,6 +138,45 @@ export class VegapunkOmegaMemory {
     };
   }
 
+  /** Returns recent unique conflict descriptions for a rule so Edison avoids past mistakes. */
+  async getRecentConflictLessons(params: {
+    projectKey: string;
+    rule: string;
+    baseModel: string;
+    now?: Date;
+    limit?: number;
+  }): Promise<string[]> {
+    const key = negativeLearningKey({
+      cohortFingerprint: VegapunkOmegaMemory.fingerprint(params.projectKey, params.rule),
+      baseModel: params.baseModel,
+    });
+    const entries = await this.store.list({ key });
+    const nowMs = (params.now ?? new Date()).getTime();
+    const limit = Math.max(1, params.limit ?? 3);
+    const seen = new Set<string>();
+    const lessons: string[] = [];
+
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = entries[i]!;
+      const recordedMs = Date.parse(entry.recordedAt);
+      if (!Number.isFinite(recordedMs) || nowMs - recordedMs > this.decayMs) {
+        continue;
+      }
+      for (const reason of entry.regressionReasons) {
+        const clean = reason.trim();
+        if (!clean || seen.has(clean)) {
+          continue;
+        }
+        seen.add(clean);
+        lessons.push(clean);
+        if (lessons.length >= limit) {
+          return lessons;
+        }
+      }
+    }
+    return lessons;
+  }
+
   async listConflicts(limit = 50): Promise<OmegaNegativeLearningEntry[]> {
     return this.store.list({ limit });
   }

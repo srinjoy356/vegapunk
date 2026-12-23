@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,15 +25,19 @@ import {
   assessCiFailureOrigin,
   auditDiffDeterministically,
   buildCiFailureFeedback,
+  buildPastMistakeFeedback,
   buildTirionPrompt,
   explainDecisionWithShaka,
   explainDecisionWithShakaDetailed,
+  extractErrorLineSnippets,
   formatPrBody,
   generateSatelliteNotesWithOmega,
   isTestOrFixturePath,
+  normalizeModifiedWorktreeFiles,
   parseCiReferencedFiles,
   parseTirionResultJson,
   readWorktreeUnifiedDiff,
+  reconstructIssueFromLedger,
   releasePidLock,
   runWithWatchdog,
   selectBatch,
@@ -2052,5 +2056,137 @@ describe("core: LilithAdversarialGate (adversarial_check)", () => {
     expect(priorMergedSummary.outcomes[0]?.finalState).toBe("MERGED");
     expect(pushedFresh).toBe(1);
     expect(openedFresh).toBe(1);
+  });
+
+  it("normalizes modified worktree EOF newlines/BOM and retries REJECTED issues during patrol with past-mistake lessons", async () => {
+    const dir = makeTempDir("vp-patrol-retry-");
+    const wtDir = join(dir, "wt");
+    mkdirSync(wtDir, { recursive: true });
+    execFileSync("git", ["init"], { cwd: wtDir, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: wtDir, stdio: "ignore" });
+    execFileSync("git", ["config", "user.name", "Test User"], { cwd: wtDir, stdio: "ignore" });
+
+    const srcFile = join(wtDir, "widget.tsx");
+    writeFileSync(srcFile, "export const x = 1;\n", "utf8");
+    execFileSync("git", ["add", "."], { cwd: wtDir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: wtDir, stdio: "ignore" });
+
+    // Simulate LLM writing unintended BOM, stray control char, and missing trailing newline
+    writeFileSync(srcFile, "\uFEFFexport const x\u0007 = 2;", "utf8");
+    const normalized = await normalizeModifiedWorktreeFiles(wtDir);
+    expect(normalized).toEqual(["widget.tsx"]);
+    expect(readFileSync(srcFile, "utf8")).toBe("export const x = 2;\n");
+
+    const snippets = extractErrorLineSnippets(
+      wtDir,
+      "/tmp/work/widget.tsx\n  1:17  error  Parsing error: ';' expected\n"
+    );
+    expect(snippets).toContain("Snippet around widget.tsx:1:");
+    expect(snippets).toContain(">>>    1 | export const x = 2;");
+
+    const issue: SonarIssue = {
+      key: "PATROL-R1",
+      rule: "typescript:S6852",
+      type: "CODE_SMELL",
+      severity: "MAJOR",
+      file: "src/ui/widget.tsx",
+      effortMinutes: 5,
+      message: "Elements with role='button' must be focusable.",
+    };
+
+    const memory = new VegapunkOmegaMemory(
+      join(dir, "memory", "negative-learning.json"),
+      join(dir, "memory", "rule-metrics.json")
+    );
+    await memory.recordRuleConflict({
+      projectKey: "org_proj",
+      rule: issue.rule,
+      baseModel: "test-model",
+      reason: "sonar_pr_gate: SonarQube PR quality gate is ERROR",
+      issueKey: "OLD-KEY",
+      costUsd: 0.1,
+    });
+    const lessons = await memory.getRecentConflictLessons({
+      projectKey: "org_proj",
+      rule: issue.rule,
+      baseModel: "test-model",
+    });
+    expect(lessons).toHaveLength(1);
+
+    const ports = createFakePorts([issue]);
+    const fixFeedbacks: Array<string | undefined> = [];
+    let attemptNum = 0;
+    const origFix = ports.fixer.fix.bind(ports.fixer);
+    ports.fixer.fix = async (params) => {
+      fixFeedbacks.push(params.feedback);
+      attemptNum += 1;
+      return origFix(params);
+    };
+
+    // Fail tests during initial run (attempts 1..2 with maxFixAttempts=2), pass on patrol reclaim
+    let testRuns = 0;
+    ports.testRunner.run = async (_wt, phase) => {
+      if (phase === "before") {
+        return { passed: true, total: 1, failed: 0 };
+      }
+      testRuns += 1;
+      if (testRuns <= 2) {
+        return {
+          passed: false,
+          total: 1,
+          failed: 1,
+          failureOutput: "/tmp/work/src/ui/widget.tsx\n  12:2  error  Newline required at end of file  eol-last",
+        };
+      }
+      return { passed: true, total: 1, failed: 0 };
+    };
+
+    const shiftDir = join(dir, "shift");
+    const daemon = new VegapunkDaemon({
+      shiftId: "patrol-retry-01",
+      shiftDir,
+      stateDir: join(dir, "state"),
+      policy: {
+        ...TEST_POLICY,
+        concurrency: 1,
+        maxFixAttempts: 2,
+        retryRejectedInPatrol: true,
+        maxPatrolRetries: 1,
+        budget: { maxUsd: 25, maxTirionRuns: 20, tirionTimeoutMs: 10_000 },
+      },
+      ports,
+      synthetic: true,
+      memory,
+      projectKey: "org_proj",
+      fixerModelId: "test-model",
+      heartbeatIntervalMs: 0,
+      gatePollIntervalMs: 1,
+      patrolTicks: 1,
+    });
+
+    const summary = await daemon.run();
+    expect(attemptNum).toBe(3); // 2 failed attempts + 1 patrol reclaim attempt
+    expect(summary.outcomes).toHaveLength(1);
+    expect(summary.outcomes[0]?.finalState).toBe("MERGED");
+
+    // Verify patrol reclaim fed both Omega memory & past-mistake rejection feedback to Edison
+    const reclaimFeedback = fixFeedbacks[2] ?? "";
+    expect(reclaimFeedback).toContain("Previous Rejection Summary:");
+    expect(reclaimFeedback).toContain("Lessons Learned (MUST AVOID REPEATING):");
+    expect(reclaimFeedback).toContain("Omega Memory Rule Conflicts");
+
+    const ledgerEvents = readLedger(join(shiftDir, "ledger.jsonl"));
+    expect(
+      ledgerEvents.some(
+        (e) => e.type === "issue_claimed" && e.message.includes("reclaimed rejected PATROL-R1")
+      )
+    ).toBe(true);
+    expect(ledgerEvents.some((e) => e.type === "pr_merged" && e.issueKey === "PATROL-R1")).toBe(
+      true
+    );
+
+    const parsedMistakes = buildPastMistakeFeedback({ events: ledgerEvents, issue });
+    expect(parsedMistakes.maxAttemptSeen).toBeGreaterThanOrEqual(3);
+    expect(reconstructIssueFromLedger(ledgerEvents, "PATROL-R1")?.rule).toBe(issue.rule);
   });
 });
